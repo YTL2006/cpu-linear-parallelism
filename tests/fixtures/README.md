@@ -1,4 +1,4 @@
-# tests/fixtures — synthetic inputs for negative tests (Owner: A, WP-0)
+# tests/fixtures — synthetic inputs for negative tests (primary implementer: A, WP-0)
 
 Nothing here is compiled into any target (CMake only globs `tests/{unit,integration,stress}/*_test.cpp`)
 and nothing here is in the formal candidate's stub-scan scope (errata C2). These trees exist only so

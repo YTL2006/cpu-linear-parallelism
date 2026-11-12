@@ -1,4 +1,27 @@
-# 07 — GitHub and Build Workflow（SSOT：CMake、旗標、presets、相依、版本、整合流程）
+# Build and Workflow — CMake、flags、presets、build identity 與整合流程（規劃編號 `07`）
+
+## 先看這裡
+
+| 我想… | 看哪一節 |
+|---|---|
+| 知道 build 用了哪些 flags、為什麼禁止 `-march=native`／`-mfma` | §2 |
+| 選 preset（`dev-debug`、`dev-asan`、`dev-tsan`…） | §3；日常指令見 [`../GETTING_STARTED.md`](../GETTING_STARTED.md) |
+| 理解 stub 為什麼不會變成假的 PASS | §5.1 |
+| 理解 build identity、E0 evidence group、formal 的前提 | §5、§5.2 |
+| 交付與整合自己的 WP | §9（摘要見 [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md)） |
+| 修改 public header 或契約（CCR） | §9.4 |
+
+**實作後的差異（以程式與 errata 為準）**：
+
+1. §3 的 E0 case 結果路徑 `build/<preset>/e0_cases/` 已由 errata C1 改為 `$CPULP_ARTIFACTS_ROOT/e0-cases/<preset>/`，由 CMake cache 變數 `CPULP_ARTIFACTS_ROOT` 設定（`docs/decisions/M1_CONTRACT_ERRATA.md`）。
+2. §5 的 stub 計數範圍由 errata C2 限定為 formal candidate（`cpulp_bench`）的 link closure。
+3. Formal 的權責與每個 session 的檢查由 R2-E1～R2-E4 調整：`run_campaign.py --mode formal` 每次呼叫跑一次完整 preflight；`cpulp_bench` 不自行跑 preflight，沒有 `--formal-authorization` 的直接 `--mode formal` 會被拒絕（同一 errata 檔；各項核准狀態見該檔）。
+4. §1 提到的 `config_expand` CTest 並不存在；`config` label 下是 17 個 E0 IDs（例如 `E0-U-CFG-01`）。`expand_matrix.py --check` 直接以命令執行。
+5. §6 的 README 草稿已由根目錄 `README.md` 與 `docs/GETTING_STARTED.md` 取代；§7 的 `.gitignore` 草稿以 repo 中實際的 `.gitignore` 為準（`core` 已改為只忽略根目錄的 `/core`、`/core.[0-9]*`，避免誤忽略 `src/core/`）。
+
+文中 `00`–`09` 是規劃文件編號，對照見 `docs/GLOSSARY.md` §4；「P」指課程 Proposal。
+
+---
 
 前提：正式 reference platform **尚未選定**。本文件不假設任何 CPU 型號、NUMA 拓撲、ISA 或 physical core map；與平台相關的值都標為「候選」，在 pilot 前凍結（`08` D-21）。
 
@@ -6,7 +29,7 @@
 
 ## 1. CMake 結構與 targets
 
-| Target | 類型 | 來源 | 依賴 | Owner |
+| Target | 類型 | 來源 | 依賴 | 主要實作者 |
 |---|---|---|---|---|
 | `cpulp_core` | STATIC | `src/core/status.cpp`、`matrix.cpp`、`partition.cpp` | — | A／B |
 | `cpulp_kernels` | STATIC | `src/kernels/fp32_region.cpp`、`i8_region.cpp` | core | B／A |
@@ -18,7 +41,7 @@
 | `cpulp_bench` | EXECUTABLE | `src/bench/main.cpp` | `cpulp_bench_lib` | A |
 | `cpulp_test_support` | STATIC（只在測試） | `tests/support/*` | `cpulp` | A |
 | `cpulp_test_reference` | STATIC（只在測試） | `tests/reference/*` | core | A／B |
-| 測試執行檔 | EXECUTABLE（每個測試檔一個） | `tests/{unit,integration,stress}/*_test.cpp` | support、reference、`cpulp` | 依檔案 owner |
+| 測試執行檔 | EXECUTABLE（每個測試檔一個） | `tests/{unit,integration,stress}/*_test.cpp` | support、reference、`cpulp` | 依檔案的主要實作者 |
 
 設計理由：
 
@@ -74,7 +97,7 @@ Build 目錄為 `build/<preset>/`。〔R1.1, N08〕`CMakePresets.json` 對上表
 | C++ | **不引入任何外部函式庫**（包括測試框架與 JSON 函式庫）。測試用 `tests/support` 的極小 harness＋CTest；C++ 端只讀 TSV |
 | `scripts/`（gate 相關） | **只用 Python 標準函式庫**（`json`、`csv`、`hashlib`、`random`、`statistics`、`subprocess`），確保在任何 Linux（含 HPC）都能執行 |
 | `analysis/` | 需要 `numpy`、`pandas`、`matplotlib`。**這是新增相依，需要團隊核准**（`08` D-19）。提議：名稱與用途如左；安裝位置為 repo 內 `.venv/`（`python3 -m venv .venv`，已在 `.gitignore`）；版本以 `analysis/requirements.txt` 釘死；相容性影響：只影響分析，不影響 build、E0 或量測 binary；若 HPC 無法安裝，分析一律在開發機進行（輸入是已提交的 raw data） |
-| 本機觀察 | 組長的開發機已有 numpy 2.2.6、pandas 2.3.3、matplotlib 3.10.9（Python 3.10.12）；其他成員的環境 UNKNOWN |
+| 本機觀察 | A 的開發機已有 numpy 2.2.6、pandas 2.3.3、matplotlib 3.10.9（Python 3.10.12）；其他成員的環境 UNKNOWN |
 
 本設計沒有安裝任何套件。
 
@@ -126,8 +149,8 @@ Artifacts root 的結構：
 **輸出的 hash 與匯回 repo**：
 
 1. `run_campaign.py` 在每個 session process 結束後（不在任何計時內），計算該 session 產生的每個檔案的 SHA-256，附加一列到 `artifact_index.jsonl`（session_id、相對路徑、bytes、SHA-256、寫入時間）。
-2. Campaign 結束後，組長**手動**執行 `scripts/import_results.py --from <artifacts-root>/campaigns/<id> --to results/campaigns/<id>`：逐檔重算 SHA-256 並與 `artifact_index.jsonl` 比對；確認每份 raw 列中的 `source_rev`、`binary_sha256`、`e0_group_id` 與 `campaign.json` 一致；然後複製檔案，並寫入 `results/campaigns/<id>/IMPORT_MANIFEST.json`（來源路徑、每檔 SHA-256、匯入時間、匯入者）。
-3. 匯入產生的變更由組長審查後手動 commit（Agent 不執行）。匯入 commit 只能新增 `results/` 下的檔案；它會讓 repo 的 `HEAD` 改變，但不改變 `source_tree_sha256`（`results/` 不在第 7 條的範圍內），所以已記錄的 candidate identity 仍可追溯。後續若要再跑 formal，`run_campaign.py` 以 candidate 的 `source_rev` 對應的 source 範圍重新檢查 `source_tree_sha256`。
+2. Campaign 結束後，A（整合協調）**手動**執行 `scripts/import_results.py --from <artifacts-root>/campaigns/<id> --to results/campaigns/<id>`：逐檔重算 SHA-256 並與 `artifact_index.jsonl` 比對；確認每份 raw 列中的 `source_rev`、`binary_sha256`、`e0_group_id` 與 `campaign.json` 一致；然後複製檔案，並寫入 `results/campaigns/<id>/IMPORT_MANIFEST.json`（來源路徑、每檔 SHA-256、匯入時間、匯入者）。
+3. 匯入產生的變更由 A 審查後手動 commit。匯入 commit 只能新增 `results/` 下的檔案；它會讓 repo 的 `HEAD` 改變，但不改變 `source_tree_sha256`（`results/` 不在第 7 條的範圍內），所以已記錄的 candidate identity 仍可追溯。後續若要再跑 formal，`run_campaign.py` 以 candidate 的 `source_rev` 對應的 source 範圍重新檢查 `source_tree_sha256`。
 4. E0 report 以同樣方式匯入 `results/e0/<e0_group_id>/`。
 
 `scripts/build_info.py` 在每次 build 時（CMake `add_custom_target(build_info ALL ...)`）產生 `build/<preset>/build_info.json`：
@@ -173,50 +196,10 @@ Artifacts root 的結構：
 3. **Gate 層級**：`e0_gate.py` 以 case 層級的紀錄判斷（`05` §7.4），把不允許的 NOT_RUN 計為未通過；`stub_count > 0` 的 variant 不能作為 formal candidate。
 4. 〔R1.1, N03〕**靜態計數不依賴執行**：`check_stubs.py` 掃描 source 與 binary，所以即使某個 stub 從未被任何測試呼叫，也會被計入；它也拒絕 `src/` 中任何繞過巨集、直接使用 `ErrorCode::kNotImplemented` 的寫法。負面測試見 E0-U-STUB-01～04。`cpulp_bench` 若在 runner 中遇到 stub（exit 77），`run_campaign.py` 把該 session 記為 `not_run`，不是 `invalid` 也不是成功。
 
-## 6. README Quickstart（草稿；〔R1.1, N08〕命令與 §1、§3、§5.2 一致）
+## 6. README Quickstart
 
-```markdown
-## Quickstart (development)
-
-Requirements: Linux, GCC ≥ 11, CMake ≥ 3.21, Python ≥ 3.8 (stdlib only for scripts).
-
-    cmake --preset dev-debug
-    cmake --build --preset dev-debug -j
-    ctest --preset dev-debug                         # one CTest test per E0 ID
-    python3 scripts/expand_matrix.py --check         # expects 164 main + 18 E2a
-
-At the skeleton stage, only Starter tests pass; all other tests report "Not Run"
-(exit code 77). "Not Run" is never counted as a pass.
-
-## Correctness gate (E0)
-
-Outputs go to an artifacts root OUTSIDE this checkout (e.g. $HOME/cpulp-artifacts).
-
-    ART=$HOME/cpulp-artifacts
-    for p in dev-debug dev-asan dev-tsan trace release-portable; do
-      cmake --preset $p && cmake --build --preset $p -j && ctest --preset $p
-    done
-    # On the reference platform, after capture_platform.py confirms AVX2:
-    cmake --preset release-avx2 && cmake --build --preset release-avx2 -j && ctest --preset release-avx2
-    python3 scripts/e0_gate.py --builds build/dev-debug build/dev-asan build/dev-tsan \
-        build/trace build/release-portable build/release-avx2 \
-        --candidate build/release-avx2/bin/cpulp_bench \
-        --artifacts-root "$ART" --out "$ART/e0/<e0_group_id>/e0_report.json"
-
-(If the reference platform has no AVX2, use release-portable as the candidate
-and drop release-avx2 from the list.)
-
-## Formal runs
-
-Formal runs require a clean Git tree, an E0 evidence group whose gate is PASS
-(or PASS_WITH_WAIVERS for TSan only) and whose formal candidate binary SHA-256
-equals the binary being run, a frozen reference platform manifest, and the
-frozen matrix hash. All outputs are written under --artifacts-root and imported
-into results/ manually afterwards. See docs/contracts/BENCHMARK.md and
-docs/process/BUILD_AND_WORKFLOW.md.
-```
-
-（README 只寫最常用命令；契約內容放在 `docs/contracts/`，避免重複。）
+（設計階段在此放了 README 草稿；已由實際的根目錄 `README.md` 與 [`../GETTING_STARTED.md`](../GETTING_STARTED.md) 取代。
+原則不變：README 只寫最常用命令與連結，契約內容放在 `docs/contracts/`，避免重複。）
 
 ## 7. `.gitignore`（草稿）
 
@@ -249,7 +232,7 @@ perf.data*
 
 會進 Git 的內容：source、headers、tests、CMake、`configs/`（含 `generated/`）、`scripts/`、`analysis/`（不含虛擬環境）、`docs/`、`results/campaigns/`、`results/e0/`、`results/diagnostics/`、`results/pilot/*/summary.md`。
 
-〔R1.1, N02〕`results/` 下的檔案**只能**由組長以 `scripts/import_results.py` 從 artifacts root 匯入（§5.2），執行期間的任何程式都不寫入 repo。`.gitignore` 不得忽略 `include/ src/ tests/ cmake/ configs/ scripts/` 中的任何路徑；`check_source_clean.py` 會檢查（§5 第 8 條）。
+〔R1.1, N02〕`results/` 下的檔案**只能**由 A 以 `scripts/import_results.py` 從 artifacts root 匯入（§5.2），執行期間的任何程式都不寫入 repo。`.gitignore` 不得忽略 `include/ src/ tests/ cmake/ configs/ scripts/` 中的任何路徑；`check_source_clean.py` 會檢查（§5 第 8 條）。
 
 ## 8. 版本政策
 
@@ -262,48 +245,50 @@ perf.data*
 | Matrix | `matrix_vN` | 任何配置增減 | 新 campaign |
 | Kernel identity | `kFp32KernelId`、`kI8KernelId` | 迴圈結構、向量化方式、ISA 旗標改變 | 同 numerical contract |
 
-所有變更記錄於 `docs/decisions/CHANGELOG.md`；每個決策在 `docs/decisions/adr/` 有一份 ADR（repo 文件結構見 `01` §7）。組長在重要節點**手動**建立 annotated tags：`contract-v1.0`、`e0-pass-<e0_group_id>`、`campaign-<id>-start`、`campaign-<id>-end`、`submission-final`。
+所有變更記錄於 `docs/decisions/CHANGELOG.md`；每個決策在 `docs/decisions/adr/` 有一份 ADR（repo 文件結構見 `01` §7）。A 在重要節點**手動**建立 annotated tags：`contract-v1.0`、`e0-pass-<e0_group_id>`、`campaign-<id>-start`、`campaign-<id>-end`、`submission-final`。
 
-## 9. 手動整合流程（Agent 不寫 GitHub、不使用 credentials）
+## 9. 手動整合流程
 
-### 9.1 組員端
+目前沒有 CI 或自動 PR checks；以下檢查都是本機命令。
 
-1. 自行 clone（組員自己的操作），從 `main` 建立本地分支 `wp/<WP-ID>-<slug>`。
+### 9.1 成員端（主要實作者）
+
+1. 自行 clone，從 `main` 建立本地分支 `wp/<WP-ID>-<slug>`。
 2. 只修改 `06` §7 中屬於自己的檔案。需要改別人的檔案或 public header 時，先提 CCR（§9.4）。
 3. 交付前執行：
    ```
    cmake --preset dev-debug && cmake --build --preset dev-debug -j && ctest --preset dev-debug
    cmake --preset dev-asan  && cmake --build --preset dev-asan  -j && ctest --preset dev-asan
    # C 另外：dev-tsan（無法執行時寫明原因）
-   python3 scripts/check_ownership.py --wp <WP-ID> --range origin/main..HEAD
+   python3 scripts/check_responsibilities.py --wp <WP-ID> --range origin/main..HEAD
    ```
 4. 打包交付物：
    - `git format-patch origin/main -o deliver/<WP-ID>-v<n>/`（或 `git bundle create deliver/<WP-ID>-v<n>.bundle origin/main..HEAD`）
    - `deliver/<WP-ID>-v<n>/REVIEW.md`（§9.3 模板）
    - CTest 輸出（`ctest --output-junit` 或完整 log）
    - 需要時附 vectorization／`objdump` 摘錄
-5. 以團隊約定的方式（例如共享雲端資料夾）交給組長。若團隊偏好 GitHub PR，也可從各自 fork 開 PR，由組長審查與合併；**兩種方式都只有組長能合併進 `main`**。
+5. 以團隊約定的方式（例如共享雲端資料夾）交給 A（整合協調）。若團隊偏好 GitHub PR，也可從各自 fork 開 PR；Reviewer 審閱後，**兩種方式都由 A 合併進 `main` 並 push**。
 
-### 9.2 組長端
+### 9.2 整合端（A）
 
 1. `git switch -c integrate/<YYYYMMDD> main`
 2. `git am deliver/<WP-ID>-v<n>/*.patch`（或從 bundle fetch）
-3. `python3 scripts/check_ownership.py --wp <WP-ID> --range main..HEAD`
+3. `python3 scripts/check_responsibilities.py --wp <WP-ID> --range main..HEAD`
 4. 依序跑 `dev-debug`、`dev-asan`、（需要時）`dev-tsan`、`release-portable` 的 build 與測試；把結果貼進 `REVIEW.md`
 5. 依 §9.3 的 checklist 審查；要求修改，或接受
 6. 合併到 `main`，手動 push；通知其他成員 rebase
 7. 每次整合只合併一個 WP 的一個版本，方便追查問題
 
-AI Agent 可以在組員或組長要求下，於**本機**協助產生 patch、REVIEW.md 或檢查結果；但不執行 `git commit`、`git push`、不操作 GitHub、不讀取任何 credentials。
+AI 工具可以在成員要求下，於**本機**協助產生 patch、REVIEW.md 或檢查結果；但不執行 `git commit`、`git push`、不操作 GitHub、不讀取任何 credentials。
 
 ### 9.3 `REVIEW.md` 模板
 
 ```markdown
 # <WP-ID> v<n> — <title>
-Author: <A|B|C>    Reviewer: <per 06 §7>
+Author: <A|B|C>    Reviewer: <per docs/MODULE_RESPONSIBILITIES.tsv>
 
 ## What changed
-- files (must match 06 §7 ownership):
+- files (must match this WP's rows in docs/MODULE_RESPONSIBILITIES.tsv):
 - public API changes: none | CCR-xxx
 
 ## Tests run (paste summaries; never mark unrun tests as passed)
@@ -324,7 +309,7 @@ Author: <A|B|C>    Reviewer: <per 06 §7>
 ### 9.4 Contract Change Request（CCR）
 
 1. 在 `docs/decisions/ccr/CCR-<nnn>.md` 寫明：問題、提議的變更、受影響的契約／檔案／測試、版本影響、對已有資料的影響。
-2. 組長與所有受影響的 owners 同意。
+2. A（契約維護協調）與所有受影響的主要實作者同意。
 3. 合併時同步更新 repo 內對應的 SSOT 文件（`01` §7 對照表）、`docs/decisions/CHANGELOG.md`、`docs/decisions/DECISIONS.md` 與版本字串；重跑受影響的 E0 測試。
 4. 若變更觸及 numerical contract、timing scope 或 matrix，已產生的 formal 資料不得與新資料合併。
 

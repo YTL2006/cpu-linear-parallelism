@@ -1,135 +1,98 @@
 # cpu-linear-parallelism
 
-When Does CPU Parallelism Pay? A Controlled Study of FP32 and W8A8 Linear Operators.
-C++17 + Pthreads library `cpulp`, a benchmark runner `cpulp_bench`, and stdlib-only Python
-orchestration. Contracts live in `docs/contracts/`; this README only lists commands.
+**When Does CPU Parallelism Pay? A Controlled Study of FP32 and W8A8 Linear Operators**
 
-**Status: Starter Development Baseline**
+NYCU Parallel Programming（Fall 2026）三人期末專題。我們以 C++17 + Pthreads 實作一個小型 CPU GEMM
+函式庫 `cpulp`，在**同一份 arithmetic kernel** 下比較不同的分工方式與 thread lifecycle，回答
+「在 CPU 上把 $Y = XW$ 平行化，什麼時候真的划算」。
 
-This repository provides the executable starter framework for our NYCU Parallel Programming Final Project.
+## 研究問題
 
-**Current progress:**
+| RQ | 問題 | 主要變因 | 實驗 |
+|---|---|---|---|
+| **RQ1** 形狀相依的分工效益 | 固定 kernel、Pool runtime 與 timing scope，沿 M（output rows）或 N（output columns）切分，哪一種 scaling 較好？與 shape 有何關係？ | Partition（M／N）、shape、P | E1 |
+| **RQ2** Worker lifecycle 與 setup 攤提 | 相同 P、arithmetic 與 CPU placement 下，Persistent Pool 是否優於每次建立 threads 的 Spawn/Join？算入 setup 與 teardown 後，有限次呼叫是否仍划算？ | Executor（Direct／Spawn／Pool）、呼叫次數 R | E2、E2a |
+| **RQ3** 從 compute 到 operator 的收益轉移 | Output 初始化、activation quantization、dequantization 等固定成本，如何稀釋 compute 部分的加速？FP32 與 W8A8 有何不同？ | Datatype、timing scope | E3 |
 
-- **Infrastructure:** Shared APIs, CMake/CTest, benchmark orchestration, experiment configurations, and E0 test infrastructure are available.
-- **Core implementations:** FP32 GEMM, W8A8 quantization, INT8 GEMM, linear operators, and Pthreads executors are not yet implemented.
-- **Testing:** Starter infrastructure tests pass. Unimplemented functionality is explicitly marked as `NOT_RUN`.
-- **Formal benchmarks:** Not ready. Genuine E0 correctness has not passed, and formal performance measurements have not been performed.
+實驗設計（164 個主配置＋18 個 E2a cells）的白話說明見 [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)。
 
-The project is now ready for parallel implementation by the three team members. Shared API, numerical, and benchmark contracts are documented in `docs/contracts/`.
+## 目前狀態
 
-**Important:** Passing the Starter infrastructure tests does not imply that the complete operator or runtime implementations have been verified.
+> 開發版 Starter（歷史版本：M1-R2P1，整合於 `a26b459`）。基礎設施可用，**研究核心尚未實作**。
 
-## Required tools
+| 部分 | 狀態 |
+|---|---|
+| Public API 宣告、CMake／CTest、benchmark runner 管線、實驗配置、E0 測試框架 | ✅ 可用 |
+| Matrix／Partition／FP32 kernel（B）、Affinity／Executors（C）、Quantization／INT8 kernel／Operator（A） | ⬜ stub（呼叫時回傳 `kNotImplemented` 或以 exit 77 結束） |
+| `ctest --preset dev-debug` | 134 tests：33 PASS（Starter 自己的 E0 cases 與 `SUPPORT-*`）、101 **NOT_RUN**（CTest 顯示 *Skipped*） |
+| Genuine E0 gate | **FAIL**（預期：仍有 stub 與 NOT_RUN） |
+| Formal benchmark | 尚未就緒；沒有任何正式量測資料 |
 
-| Tool | Version used for M1 verification | Declared minimum |
-|---|---|---|
-| Linux (x86-64) | WSL2 Ubuntu 22.04, kernel 6.6.87.2 | Linux with glibc + Pthreads |
-| GCC (`g++`) | 11.4.0 | GCC ≥ 11 (other compilers: unverified) |
-| CMake / CTest | 4.1.2 | 3.21 (presets v3; **not tested on 3.21**) |
-| Build tool | GNU Make 4.3 (presets use "Unix Makefiles") | — |
-| Python | 3.10.12, standard library only for `scripts/` | 3.8 (**not tested on 3.8**) |
+CTest 摘要行「100% tests passed」只計算有執行的 tests；Skipped／NOT_RUN 不是 PASS。
 
-No third-party C++ or Python package is used. `analysis/` dependencies need team approval (D-19).
+## 快速開始
 
-## Quickstart (development)
+需要 Linux x86-64、GCC ≥ 11、CMake ≥ 3.21、Python ≥ 3.8（`scripts/` 只用標準函式庫）。
 
-Outputs that are not build products go to an **artifacts root outside this checkout**
-(errata C1). Set it once; configure refuses a path inside the checkout.
+```bash
+git clone https://github.com/YTL2006/cpu-linear-parallelism.git
+cd cpu-linear-parallelism
+export CPULP_ARTIFACTS_ROOT=$HOME/cpulp-artifacts   # 測試輸出放在 checkout 之外
+cmake --preset dev-debug
+cmake --build --preset dev-debug -j
+ctest --preset dev-debug                            # 預期：33 passed, 101 skipped
+ctest --preset dev-debug -R '^E0-U-MAT-'            # 只跑自己模組的 tests（例：Matrix）
+```
 
-    export CPULP_ARTIFACTS_ROOT=$HOME/cpulp-artifacts
-    cmake --preset dev-debug
-    cmake --build --preset dev-debug -j
-    ctest --preset dev-debug                      # one CTest test per E0 ID (+ 15 SUPPORT-* infra tests)
-    python3 -B scripts/expand_matrix.py --check   # expects 164 main + 18 E2a
-    python3 -B scripts/e0_gate.py --check-registry
+完整的入門步驟、各模組的測試指令與常見問題：[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)。
 
-At the skeleton stage only Starter cases pass; every other case is *Not Run* (exit 77), which is
-never counted as a pass. Each test run writes `$CPULP_ARTIFACTS_ROOT/e0-cases/<preset>/<ID>.<preset>.json`.
+## 模組與資料流
 
-## Correctness gate (E0)
+```
+MatrixView ──► PartitionPlan（Region 0..P-1）──► ComputeJob（RegionFn + args + plan）
+                                                     │
+                       FP32 / INT8 region kernel ◄───┤  同一個 RegionFn 給三種 Executor
+                                                     ▼
+                         Executor：Direct｜Spawn/Join｜Persistent Pool
+                         （caller 做 region 0，worker r 做 region r）
+                                                     ▲
+ linear_fp32 / linear_w8a8（Operator：清零、量化、run、反量化）
+                                                     ▲
+                    cpulp_bench（timing scopes、raw CSV、manifest）
+```
 
-    for p in dev-debug dev-asan dev-tsan trace release-portable; do
-      cmake --preset $p && cmake --build --preset $p -j && ctest --preset $p
-    done
-    # On the reference platform, after capture_platform.py confirms AVX2:
-    cmake --preset release-avx2 && cmake --build --preset release-avx2 -j && ctest --preset release-avx2
-    python3 -B scripts/e0_gate.py --builds build/dev-debug build/dev-asan build/dev-tsan \
-        build/trace build/release-portable build/release-avx2 \
-        --candidate build/release-avx2/bin/cpulp_bench --artifacts-root "$CPULP_ARTIFACTS_ROOT" \
-        --candidate-platform "$CPULP_ARTIFACTS_ROOT/platform/$(hostname).json"
-    # report: $CPULP_ARTIFACTS_ROOT/e0/<e0_group_id>/e0_report.json (+ cases/ and their SHA-256)
+詳細說明：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
-Platform binding (M1-R1 F02): `platform_id` is an execution-environment identity computed by
-`scripts/capture_platform.py` (CPU model, ISA subset, sockets, cores, threads per core, NUMA
-nodes); it is not part of `build_info.json`. Run `e0_gate.py` on the machine where the candidate's
-E0 cases ran and pass that machine's capture with `--candidate-platform`; the gate recomputes the
-id from the file and from a fresh capture and fails if they differ. The gate also re-hashes every
-executable listed in each `build_info.json` (M1-R1 F05).
+## 分工
 
-`dev-tsan` tests run under `setarch <arch> -R` automatically (08 R-05: on WSL2 kernel 6.6 the
-GCC 11 TSan runtime otherwise aborts with "unexpected memory mapping"; no system setting is changed).
+| 成員 | 研究問題 | 負責模組（主要實作者） | 第一個要讀的檔案 |
+|---|---|---|---|
+| **A** | RQ3 | W8A8 Quantization（WP-A1）、INT8 Region Kernel（WP-A2）、Operator 整合（WP-A3）、FP64 Reference（WP-A4）；共用基礎設施（WP-0）與契約／整合協調 | `include/cpulp/quantization.hpp` → `src/quant/quantization.cpp` |
+| **B** | RQ1 | Matrix and Views（WP-B1）、Partition Planner（WP-B2）、FP32 Region Kernel（WP-B3）、獨立 Oracles（WP-B4）、分析核心（WP-B5） | `include/cpulp/matrix.hpp` → `src/core/matrix.cpp` |
+| **C** | RQ2 | Affinity + CallerPlacement（WP-C1）、Executor 基底 + Direct（WP-C2a）、Spawn/Join（WP-C2b）、Persistent Pool（WP-C3）、Runtime 壓力測試（WP-C4）、E2a Sequence（WP-C5） | `include/cpulp/executor.hpp` → `src/runtime/direct.cpp` |
 
-If the reference platform has no AVX2, use `release-portable` as the candidate and drop
-`release-avx2`. The gate needs a clean Git checkout; outside Git it always reports FAIL.
+每個 WP 由另一位成員審查。檔案層級的對應以 [`docs/MODULE_RESPONSIBILITIES.tsv`](docs/MODULE_RESPONSIBILITIES.tsv) 為準，
+可用 `python3 -B scripts/check_responsibilities.py --render` 列出；協作流程見 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-## Runner and campaigns
+## 文件導覽
 
-    python3 -B scripts/capture_platform.py --out "$CPULP_ARTIFACTS_ROOT/platform/$(hostname).json"
-    python3 -B scripts/run_campaign.py --mode pilot --artifacts-root "$CPULP_ARTIFACTS_ROOT" \
-        --campaign-id pilot-001 --build-dir build/release-portable --blocks q-m8 --cpu-map 0,1,2,3
+| 我想… | 讀這份 |
+|---|---|
+| 開始寫程式 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) |
+| 理解程式架構 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| 理解實驗與 RQ | [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) |
+| 查 API、數值、benchmark、E0 的精確規則 | [docs/contracts/](docs/contracts/)（索引見 [docs/README.md](docs/README.md)） |
+| 了解分工、分支與審查方式 | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| 查代號或縮寫 | [docs/GLOSSARY.md](docs/GLOSSARY.md) |
+| 全部文件清單 | [docs/README.md](docs/README.md) |
 
-Formal authorization (M1-R2 L1; proposed errata R2-E1..E4 in `docs/decisions/M1_CONTRACT_ERRATA.md`):
-`scripts/run_campaign.py --mode formal` is the only formal entry. Per invocation it runs
-`scripts/formal_preflight.py` once: clean Git tree, `source_tree_sha256` equal to the candidate,
-the complete E0 evidence group (report at `<artifacts-root>/e0/<e0_group_id>/e0_report.json`, every
-required (ID, variant) PASS with a copied case record whose SHA-256 the report lists), candidate
-SHA-256 == the binary, stub_count 0, main / E2a plan hashes listed as `FROZEN-SHA256` lines in
-`docs/decisions/CHANGELOG.md`, an order equal to `make_order.py` output for `--order-seed`, a frozen
-platform manifest equal to this machine and to the E0 candidate platform, and ≥ 8 CPUs in the map.
-A different `source_rev` with the same `source_tree_sha256` (e.g. a docs-only commit) is noted, not
-rejected. On PASS it writes `<campaign>/authorizations/<id>.json`, copies the order to
-`<campaign>/order.tsv`, and passes `--formal-authorization <id>` to each session; before each
-session it only re-checks bench / plan / order hashes and `git status`. `cpulp_bench` starts no
-subprocess and refuses `--mode formal` without that id. `scripts/import_results.py` imports formal
-sessions only with a matching PASS authorization and only if every indexed session is complete
-(raw CSV + manifest pair, exit 0, `validate_raw.py` clean); a formal import therefore shows only that
-the artifacts are internally valid — the number of sessions per replicate / block and the coverage
-across days are checked by the analysis pipeline, not by the importer. Pilot / diagnostic imports
-keep partial and not_run sessions. A docs-only commit does not invalidate E0, but campaign identity
-includes `source_rev`: if `build_info.json` is regenerated after such a commit, resuming an existing
-campaign is refused and a new campaign id is needed. Pilot / diagnostic may omit `--order` (default
-plan order, marked in the manifest). Check an order with `python3 -B scripts/make_order.py --check FILE`.
+## 進階：正確性 gate 與正式量測
 
-Execution order (M1-R1 F04): one order entry = one call. `make_order.py` lists each E2a cell 3
-times, so one E2a replicate is 18 × 3 = 54 `run_sequence_cell` calls with `sequence_index` 0, 1, 2
-per cell; the runner never repeats a cell itself. `cpulp_bench ... --dry-run-plan` prints the call
-list without writing anything. A campaign directory keeps one identity (binary, source, both plan
-hashes, order, platform, seed, E0 group, CPU map); `run_campaign.py` refuses to append sessions
-with a different identity (M1-R1 F03).
+E0 evidence group（六個 presets）、`e0_gate.py`、formal campaign 與結果匯入的完整流程在
+[docs/process/BUILD_AND_WORKFLOW.md](docs/process/BUILD_AND_WORKFLOW.md) 與
+[docs/contracts/BENCHMARK.md](docs/contracts/BENCHMARK.md)；常用命令整理在
+[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) §7。在核心實作完成並通過 E0 之前，
+formal 入口一律拒絕執行，這是預期行為。
 
-All outputs stay under the artifacts root; `scripts/import_results.py` copies a finished campaign
-into `results/` for the lead to commit. See `docs/contracts/BENCHMARK.md` and
-`docs/process/BUILD_AND_WORKFLOW.md`.
-
-Without presets (older CMake):
-`cmake -S . -B build/x -DCMAKE_BUILD_TYPE=Release -DCPULP_ISA=avx2 -DCPULP_PRESET_NAME=release-avx2`.
-
-## Other checks
-
-    python3 -B scripts/check_stubs.py --build-dir build/release-portable --list   # candidate-scoped (errata C2)
-    python3 -B scripts/check_source_clean.py                                    # clean tree + source_tree_sha256
-    python3 -B scripts/check_ownership.py --wp WP-B1 --range origin/main..HEAD   # member deliveries
-    python3 -B scripts/validate_raw.py <raw.csv>
-
-## File ownership (compact; SSOT: `docs/OWNERSHIP.tsv`)
-
-| Area | Owner | WP |
-|---|---|---|
-| Build (`CMakeLists.txt`, `CMakePresets.json`, `cmake/`), `include/cpulp/*` declarations, `src/core/status.cpp`, `src/bench/*` (except `sequence.*`), `tests/support/`, `tests/fixtures/`, `tests/e0_registry.tsv`, `configs/`, `scripts/`, `docs/` | A (lead, Starter) | WP-0 |
-| `src/core/matrix.cpp`, `partition.cpp`, `src/kernels/fp32_region.cpp`, `tests/reference/{int64_gemm,quant_reference,fp32_tolerance}.*` | B | B1, B2, B3, B4 |
-| `src/quant/`, `src/kernels/i8_region.cpp`, `src/operator/`, `tests/reference/fp64_gemm.*` | A | A1, A2, A3, A4 |
-| `src/runtime/*`, `src/bench/sequence.*`, `tests/stress/` | C | C1, C2a, C2b, C3, C4, C5 |
-| Tests per module: `tests/unit/<module>_test.cpp`, `tests/integration/<area>_test.cpp` | module owner | see TSV |
-
-Members change only their own files; public headers change only through a CCR
-(`docs/process/BUILD_AND_WORKFLOW.md` §9.4). Only the lead commits and pushes.
+本專題不使用任何第三方 C++ 或 Python 套件；`analysis/` 若需要 numpy 等套件須經團隊同意（D-19）。
+重用既有程式碼的規則見 [docs/PROVENANCE.md](docs/PROVENANCE.md)。

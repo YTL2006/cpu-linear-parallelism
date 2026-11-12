@@ -1,0 +1,54 @@
+# 文件導覽
+
+依你現在要做的事選一條路。每份完整規格只在一個地方維護（標 ★ 的是權威來源），其他文件只做簡述與連結。
+
+## 我要開始寫程式
+
+1. [GETTING_STARTED.md](GETTING_STARTED.md)：環境、build、看懂測試結果、只跑自己模組的 tests、示範實作路徑（A／B／C 各一條）。
+2. 自己模組的 header（`include/cpulp/*.hpp`）與 [contracts/API.md](contracts/API.md) 對應章節。
+3. 自己的工作包條件：[process/WORK_PACKAGES.md](process/WORK_PACKAGES.md)。
+
+## 我要理解架構
+
+- [ARCHITECTURE.md](ARCHITECTURE.md)：MatrixView → PartitionPlan → ComputeJob → Executor → Operator 的資料流、三種 Executor 的公平比較、目前完成度。
+- [decisions/ARCHITECTURE_DECISIONS.md](decisions/ARCHITECTURE_DECISIONS.md)：設計階段每項取捨的原始理由（AD-01～AD-21；歷史文件）。
+
+## 我要了解實驗
+
+- [EXPERIMENTS.md](EXPERIMENTS.md)：RQ1–RQ3、E0–E3、164＋18 個配置、timing scope 的直觀說明。
+- ★ [contracts/BENCHMARK.md](contracts/BENCHMARK.md)：精確規則。
+
+## 我要查規格（契約）
+
+| 文件 | 內容 | 常見用途 |
+|---|---|---|
+| ★ [contracts/API.md](contracts/API.md) | Public API：型別、簽章、前後條件、錯誤碼、thread 規則（C0–C6） | 實作前確認函式該回傳什麼 |
+| ★ [contracts/NUMERICAL.md](contracts/NUMERICAL.md) | FP32 與 W8A8 的數值規則、容差、職責切分 | 量化公式、FP32 容差 |
+| ★ [contracts/BENCHMARK.md](contracts/BENCHMARK.md) | Timing scopes、實驗矩陣、raw schema、統計 | Scope 起訖點、配置數 |
+| ★ [contracts/E0_TESTS.md](contracts/E0_TESTS.md) | 每個 E0 ID 要測什麼、gate 規則、registry | 寫測試 |
+
+契約內文保留設計階段的寫法：以 `02`、`05` 之類的編號互相引用（對照表見 [GLOSSARY.md §4](GLOSSARY.md)），
+並以「Owner：B」標示模組的主要實作者。契約內容以這四份文件為準，修改需走 CCR。
+
+## 我要協作與交付
+
+- [../CONTRIBUTING.md](../CONTRIBUTING.md)：分工、分支、審查、測試與整合方式、CCR。
+- ★ [MODULE_RESPONSIBILITIES.tsv](MODULE_RESPONSIBILITIES.tsv)：每個路徑的主要實作者、reviewer 與 WP（由 `scripts/check_responsibilities.py` 讀取）。
+- ★ [process/BUILD_AND_WORKFLOW.md](process/BUILD_AND_WORKFLOW.md)：CMake、flags、presets、build identity、E0 與 formal 流程。
+- [process/ROADMAP.md](process/ROADMAP.md)：里程碑與相依關係。
+- [process/REPOSITORY.md](process/REPOSITORY.md)：目錄責任、結果資料管理、traceability。
+- [PROVENANCE.md](PROVENANCE.md)：重用既有程式碼的聲明（目前為空）。
+
+## 我要查代號
+
+- [GLOSSARY.md](GLOSSARY.md)：核心術語、RQ／E／WP 代號、規劃編號、歷史版本代號。
+
+## 決策與歷史紀錄
+
+[decisions/README.md](decisions/README.md) 區分「目前有效的決策」與「歷史審查紀錄」。
+
+## 其他目錄說明
+
+- [../analysis/README.md](../analysis/README.md)：分析程式（尚未開始）。
+- [../results/README.md](../results/README.md)：結果資料只能事後匯入。
+- [../tests/fixtures/README.md](../tests/fixtures/README.md)：gate／stub 負面測試用的合成資料。

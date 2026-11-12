@@ -1,4 +1,22 @@
-# 06 — Team Work Packages（SSOT：工作包與檔案 ownership）
+# Work Packages — 工作包與驗收條件（規劃編號 `06`）
+
+## 先看這裡
+
+| 我是 | 依序要做的工作包 | 第一個檔案 | 先跑的 tests |
+|---|---|---|---|
+| A | Quantization（WP-A1）、FP64 Reference（WP-A4）→ INT8 Region Kernel（WP-A2）→ Operator 整合（WP-A3）→ RQ3 分析（WP-A5） | `src/quant/quantization.cpp` | `ctest --preset dev-debug -R '^E0-U-(Q|DQ)-'` |
+| B | Matrix and Views（WP-B1）→ Partition Planner（WP-B2）→ FP32 Region Kernel（WP-B3）；平行：獨立 Oracles（WP-B4）；之後分析核心＋RQ1（WP-B5） | `src/core/matrix.cpp` | `ctest --preset dev-debug -R '^E0-U-MAT-'` |
+| C | Affinity＋CallerPlacement（WP-C1）→ Executor 基底＋Direct（WP-C2a）→ Persistent Pool（WP-C3）與 Spawn/Join（WP-C2b）平行 → 壓力測試（WP-C4）→ E2a＋RQ2（WP-C5） | `src/runtime/affinity_linux.cpp`、`src/runtime/direct.cpp` | `ctest --preset dev-debug -R '^E0-U-AFF-'` |
+
+**目前狀態**：共用基礎設施（WP-0）已完成並整合為開發版 Starter；其餘工作包尚未開始（對應函式都是 stub，tests 為 NOT_RUN）。
+每個 WP 的「Exact files」「Required tests」「Acceptance」是合併前的檢查依據；檔案層級的權威對應在 `docs/MODULE_RESPONSIBILITIES.tsv`（§7）。
+入門與測試指令見 [`../GETTING_STARTED.md`](../GETTING_STARTED.md)，協作流程見 [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md)。
+
+文中 `02`、`03`… 是規劃文件編號（`02` = `docs/contracts/API.md`，對照見 `docs/GLOSSARY.md` §4）；「P」指課程 Proposal。
+
+---
+
+## 0. 背景
 
 形式比照 PP Homework：**Starter（WP-0）提供管線、介面與測試框架；各工作包實作研究核心**。Starter 只提供宣告、stub（回傳 `kNotImplemented`）與共用工具，**不含任何 WP 的演算法**。
 
@@ -6,12 +24,12 @@
 
 ## 1. 原則
 
-1. **Ownership 依本次指示**：A＝組長／W8A8／RQ3；B＝FP32 kernel／partition／RQ1；C＝Pthreads runtime／RQ2。這取代 PL `team_project_brief.md` 的舊 A–E 工作包（`08` C-03）。
+1. **分工**：A＝W8A8／RQ3（另負責共用基礎設施與整合協調）；B＝FP32 kernel／partition／RQ1；C＝Pthreads runtime／RQ2。這取代 PL `team_project_brief.md` 的舊 A–E 工作包（`08` C-03）。
 2. **A 親自實作 W8A8 核心**：量化、INT8 kernel、dequantization、operator 整合，本設計只給介面與數值契約。
-3. **Oracle 由非 owner 撰寫**：FP64 reference（A 寫，給 B 用）；INT64 reference、參考量化器、容差工具（B 寫，給 A 用）。
+3. **Oracle 由非主要實作者撰寫**：FP64 reference（A 寫，給 B 用）；INT64 reference、參考量化器、容差工具（B 寫，給 A 用）。
 4. **每個 WP 都要有實質程式工作**，並由另一位成員 review。
 5. **每人負責一個 RQ 的分析與報告章節**，另一位成員交叉審閱；三人共同參與實驗執行與最終報告。
-6. **既有程式碼**（組長個人研究 repo）預設不複製；若經組長核准重用，必須記入 `docs/PROVENANCE.md`（`08` D-20）。
+6. **既有程式碼**（任何成員的個人研究 repo）預設不複製；若經 A 核准並告知 B、C 而重用，必須記入 `docs/PROVENANCE.md`（`08` D-20）。
 
 ## 2. 工作量評估與調整
 
@@ -19,7 +37,7 @@
 
 | 成員 | 原始指派 | 估計 | 評估 |
 |---|---|---|---|
-| A | A1 量化 8–12、A2 INT8 kernel 4–6、A3 operator 整合 10–14、A4 FP64 reference 3–4、A5 RQ3 分析 10–14；另有 Starter 審查與整合 15–20 | 50–70 | 偏重，主要來自組長的整合責任 |
+| A | A1 量化 8–12、A2 INT8 kernel 4–6、A3 operator 整合 10–14、A4 FP64 reference 3–4、A5 RQ3 分析 10–14；另有 Starter 審查與整合 15–20 | 50–70 | 偏重，主要來自整合協調工作 |
 | B | B1 matrix 6–8、B2 planner 6–8、B3 FP32 kernel 4–6、B4 oracles 8–12、B5 分析核心＋RQ1 14–20 | 38–54 | 合理 |
 | C | C1 affinity＋CallerPlacement 7–10、C2a 基底＋Direct 5–7、C2b Spawn 6–9、C3 Pool 16–24、C4 stress／fault tests 10–14、C5 E2a＋平台擷取＋campaign 執行＋RQ2 12–18 | 56–82 | **明顯過重**；Pool 與失敗清理是全專題最難的同步程式 |
 
@@ -28,30 +46,30 @@
 1. `scripts/capture_platform.py` 與 `scripts/run_campaign.py` 的骨架移入 **WP-0 Starter**；C 只負責 E2a sequence driver 與 RQ2 分析。正式 campaign 的**執行**由三人輪值（排程見 `09`）。
 2. 分析共用核心（session median、paired ratio、bootstrap、5% 分類）由 **B** 負責（WP-B5），C 與 A 的 RQ 分析直接使用。
 3. 調整後 C 約 47–68 小時，仍是最重，但 C 的工作集中在 RQ2 本身。若進度落後，第一個可移出的是 **E0-S-FAULT 測試中的 restore 注入與 Spawn 注入**（改由 A 撰寫測試、C 實作 hook），其次是 **WP-C2b Spawn**（由 B 使用 C2a 的 worker 啟動 helper 實作；R1 拆分後它與 Pool 互不依賴，可以交給別人）。這兩個退路寫在 `09` §5。
-4. WP-0 的建立可在契約核准後由 AI 協助產生，組長審查；這能降低 A 的整合負擔，但 A 仍須逐行審查。
+4. （已完成）WP-0 已整合為開發版 Starter，A 已逐檔審查。
 
 ---
 
-## 3. WP-0 — Starter Skeleton（Owner：A〔組長〕；可由 AI 協助產生，須組長審查）
+## 3. 共用基礎設施（WP-0 Starter Skeleton）— 主要實作者：A；狀態：已完成
 
 | 欄位 | 內容 |
 |---|---|
 | Prerequisites | Contract Review 通過（`08` §6 全部勾選） |
-| Exact files | 頂層 `CMakeLists.txt`、`CMakePresets.json`、`cmake/*`、`.gitignore`、`README.md`；`include/cpulp/*.hpp`（**全部宣告**，依 `02`）；`src/*/` 的 stub `.cpp`（〔R1／R1.1, F05／N03〕回傳 `Status` 者一律 `CPULP_STATUS_STUB("WP-xx name")`；其他一律 `CPULP_STUB("WP-xx name")`；**禁止空本體與手寫 `kNotImplemented`**，`07` §5.1）；`src/bench/*`（runner 管線，含〔R1.1〕`sha256.cpp`）；`tests/support/*`（含 `CPULP_CASE` 與 case 結果輸出）；`tests/CMakeLists.txt`（依 registry 每個 E0 ID 註冊一個 CTest）、`tests/e0_registry.tsv`（105＋R1.1 新增 IDs 全部列出）、`tests/fixtures/*`，以及每個測試檔的空殼（case 以 NOT_RUN 回報）；`configs/matrix_v1.json`；`scripts/expand_matrix.py`、`make_order.py`、`validate_raw.py`、`e0_gate.py`、`build_info.py`、`check_ownership.py`、`check_stubs.py`、`check_source_clean.py`、`import_results.py`、`capture_platform.py`、`run_campaign.py`（骨架）；`docs/` 下 `01` §7 所列的全部文件（一次性轉寫）、`docs/OWNERSHIP.tsv`、`docs/PROVENANCE.md`（空表） |
+| Exact files | 頂層 `CMakeLists.txt`、`CMakePresets.json`、`cmake/*`、`.gitignore`、`README.md`；`include/cpulp/*.hpp`（**全部宣告**，依 `02`）；`src/*/` 的 stub `.cpp`（〔R1／R1.1, F05／N03〕回傳 `Status` 者一律 `CPULP_STATUS_STUB("WP-xx name")`；其他一律 `CPULP_STUB("WP-xx name")`；**禁止空本體與手寫 `kNotImplemented`**，`07` §5.1）；`src/bench/*`（runner 管線，含〔R1.1〕`sha256.cpp`）；`tests/support/*`（含 `CPULP_CASE` 與 case 結果輸出）；`tests/CMakeLists.txt`（依 registry 每個 E0 ID 註冊一個 CTest）、`tests/e0_registry.tsv`（105＋R1.1 新增 IDs 全部列出）、`tests/fixtures/*`，以及每個測試檔的空殼（case 以 NOT_RUN 回報）；`configs/matrix_v1.json`；`scripts/expand_matrix.py`、`make_order.py`、`validate_raw.py`、`e0_gate.py`、`build_info.py`、`check_responsibilities.py`（原 `check_ownership.py`）、`check_stubs.py`、`check_source_clean.py`、`import_results.py`、`capture_platform.py`、`run_campaign.py`（骨架）；`docs/` 下 `01` §7 所列的全部文件（一次性轉寫）、`docs/MODULE_RESPONSIBILITIES.tsv`（原 `docs/OWNERSHIP.tsv`）、`docs/PROVENANCE.md`（空表） |
 | Provided API | `02` 的全部宣告；`src/bench` 的內部 API |
-| Required implementation | 只有基礎設施：build、presets、build_info、test harness、GuardedMatrix、ProbeJob、Watchdog、trace recorder、TSV reader、RawWriter、manifest writer、scope 流程骨架（呼叫各 WP 的函式）、config 展開與驗證、order 產生、raw 驗證、E0 報告彙整、ownership 檢查 |
+| Required implementation | 只有基礎設施：build、presets、build_info、test harness、GuardedMatrix、ProbeJob、Watchdog、trace recorder、TSV reader、RawWriter、manifest writer、scope 流程骨架（呼叫各 WP 的函式）、config 展開與驗證、order 產生、raw 驗證、E0 報告彙整、責任範圍檢查 |
 | **不得包含** | 量化、INT8／FP32 kernel 迴圈、planner 演算法、executor 同步、operator 次序的實作 |
 | Required tests | E0-U-STATUS-01、E0-U-CFG-01～03、E0-U-RAW-01～04、〔R1.1〕E0-U-SHA-01、E0-U-STUB-01～04、E0-U-GATE-01～05 必須 PASS；其他所有 cases 必須能編譯並回報 NOT_RUN；`check_stubs.py` 回報的 stub 數等於 WP 函式總數（兩類 stub 都計入） |
 | Acceptance | 六個 presets 都能 configure、build 並以 `ctest --preset <p>` 執行；`ctest` 顯示「PASS 只有 Starter 自己的 cases，其餘全部 Not Run，沒有 FAIL」；`e0_gate.py --check-registry` 通過；`e0_gate.py` 對此 skeleton 的判定為 **FAIL**（因為有 NOT_RUN 與 stub，這是正確結果）；`expand_matrix.py --check` 輸出 164／18；README 的命令逐條可執行 |
-| Integration | 組長審查後做第一次 commit；之後各 WP 以此為基準 |
-| Teaching | 組長向 B、C 說明 build presets、測試結果的三種狀態、如何新增測試檔 |
+| Integration | A 審查後合併進 `main`（已完成）；之後各 WP 以此為基準 |
+| Teaching | A 向 B、C 說明 build presets、測試結果的三種狀態、如何新增測試檔 |
 | Contribution | 共同基礎設施（final report 標為 Starter，不計入任何 RQ 核心貢獻） |
 
 ---
 
 ## 4. Member A — W8A8 / Operator / RQ3
 
-### WP-A1 Quantization
+### Quantization（WP-A1）
 
 | 欄位 | 內容 |
 |---|---|
@@ -65,7 +83,7 @@
 | Teaching | 能解釋：為什麼禁止乘倒數、為什麼 NaN 需要明確檢查、K 上界從何而來、`int32→float` 何時不精確 |
 | Contribution | W8A8 數值管線的實作與驗證 |
 
-### WP-A2 INT8 Region Kernel
+### INT8 Region Kernel（WP-A2）
 
 | 欄位 | 內容 |
 |---|---|
@@ -78,7 +96,7 @@
 | Teaching | 能說明 ikj 對 row-major 的存取模式，以及 compiler 對 int8×int8→int32 實際產生的指令 |
 | Contribution | INT8 compute path 的實作與 codegen 證據 |
 
-### WP-A3 Operator Integration
+### Operator Integration（WP-A3）
 
 | 欄位 | 內容 |
 |---|---|
@@ -91,7 +109,7 @@
 | Teaching | 能逐步說明 operator scope 與 compute scope 的差異，以及 $O-C$ 為何不是純量化成本 |
 | Contribution | FP32／W8A8 完整 operator 與 scope 邊界 |
 
-### WP-A4 FP64 Reference（給 B 的 oracle）
+### FP64 Reference，給 B 的 oracle（WP-A4）
 
 | 欄位 | 內容 |
 |---|---|
@@ -102,7 +120,7 @@
 | Acceptance | B 確認能用於 E0-U-F32 |
 | Contribution | 獨立 oracle |
 
-### WP-A5 RQ3 / E3 分析與跨 dtype 誤差
+### RQ3／E3 分析與跨 dtype 誤差（WP-A5）
 
 | 欄位 | 內容 |
 |---|---|
@@ -117,7 +135,7 @@
 
 ## 5. Member B — Matrix / Partition / FP32 / RQ1
 
-### WP-B1 Matrix and Views
+### Matrix and Views（WP-B1）
 
 | 欄位 | 內容 |
 |---|---|
@@ -130,7 +148,7 @@
 | Teaching | 能用 `ld` 解釋 global stride 與 padded matrix，並說明為何不能用 tile 寬度當 stride |
 | Contribution | 共同資料表示法 |
 
-### WP-B2 Partition Planner
+### Partition Planner（WP-B2）
 
 | 欄位 | 內容 |
 |---|---|
@@ -143,7 +161,7 @@
 | Teaching | 能證明分工規則對任意 M、N、P 都恰好覆蓋一次 |
 | Contribution | M/N 分工的實作（RQ1 的處理變因） |
 
-### WP-B3 FP32 Region Kernel
+### FP32 Region Kernel（WP-B3）
 
 | 欄位 | 內容 |
 |---|---|
@@ -156,7 +174,7 @@
 | Teaching | 能解釋為什麼同一份 kernel 在不同 partition 下應 bitwise 相同 |
 | Contribution | FP32 compute path |
 
-### WP-B4 Independent Oracles（給 A 的 oracle）
+### Independent Oracles，給 A 的 oracle（WP-B4）
 
 | 欄位 | 內容 |
 |---|---|
@@ -167,7 +185,7 @@
 | Acceptance | A 確認可用於 E0-U-Q、E0-U-I8、E0-I-OPW8 |
 | Contribution | 獨立 oracle 與數值驗證工具 |
 
-### WP-B5 Analysis Core + RQ1
+### Analysis Core + RQ1（WP-B5）
 
 | 欄位 | 內容 |
 |---|---|
@@ -182,7 +200,7 @@
 
 ## 6. Member C — Runtime / RQ2
 
-### WP-C1 Affinity + CallerPlacement
+### Affinity + CallerPlacement（WP-C1）
 
 | 欄位 | 內容 |
 |---|---|
@@ -203,12 +221,12 @@ WP-C1 → WP-C2a（executor 基底 + worker 啟動 helper + Direct + empty job�
                  └─► WP-C3  Persistent Pool      （兩者平行；Pool 不等待 Spawn）
 ```
 
-### WP-C2a Executor Base + Direct + Empty Job
+### Executor Base + Direct + Empty Job（WP-C2a）
 
 | 欄位 | 內容 |
 |---|---|
 | Prerequisites | WP-C1、WP-B2 |
-| Exact files | `src/runtime/executor.cpp`（`make_executor`、基底類別、狀態機、前置檢查順序、owner thread 記錄）、`src/runtime/worker_start.hpp/.cpp`（〔R1〕共用 helper：建立一個 worker thread、在 thread 內 pin 到指定 CPU 並回讀、回報 ready；Spawn 與 Pool 共用）、`src/runtime/direct.cpp`、`src/runtime/empty_job.cpp`、`src/runtime/fault_injection.*`；`tests/integration/executor_*.cpp` |
+| Exact files | `src/runtime/executor.cpp`（`make_executor`、基底類別、狀態機、前置檢查順序、記錄建立 Executor 的 thread（契約稱 owner thread））、`src/runtime/worker_start.hpp/.cpp`（〔R1〕共用 helper：建立一個 worker thread、在 thread 內 pin 到指定 CPU 並回讀、回報 ready；Spawn 與 Pool 共用）、`src/runtime/direct.cpp`、`src/runtime/empty_job.cpp`、`src/runtime/fault_injection.*`；`tests/integration/executor_*.cpp` |
 | Provided API | `02` C3.1 的 `make_empty_job`、C4.2 |
 | Required implementation | 狀態機；`02` C4.2 前置檢查順序（`kWrongThread` → lifecycle → `kBusy` → job／plan）；Direct；worker 啟動 helper 與失敗回報；fault／觀測 hooks（`05` §5.1） |
 | Required tests | E0-I-COVER-01～03（Direct）、E0-I-AFF-01、E0-I-AFF-03（Direct）、E0-S-SHUT-02～03、E0-S-SHUT-06～07（Direct）、E0-S-BUSY-01～02（Direct）；worker 啟動 helper 的單元測試 |
@@ -216,7 +234,7 @@ WP-C1 → WP-C2a（executor 基底 + worker 啟動 helper + Direct + empty job�
 | Teaching | 能說明前置檢查的順序與理由 |
 | Contribution | Executor 共同基礎與 Direct |
 
-### WP-C2b Spawn/Join
+### Spawn/Join（WP-C2b）
 
 | 欄位 | 內容 |
 |---|---|
@@ -228,7 +246,7 @@ WP-C1 → WP-C2a（executor 基底 + worker 啟動 helper + Direct + empty job�
 | Teaching | 能畫出 Spawn 一次呼叫的時間線，並說明失敗時如何保證每個已建 thread 都被 join |
 | Contribution | Spawn runtime |
 
-### WP-C3 Persistent Blocking Pool
+### Persistent Blocking Pool（WP-C3）
 
 | 欄位 | 內容 |
 |---|---|
@@ -240,7 +258,7 @@ WP-C1 → WP-C2a（executor 基底 + worker 啟動 helper + Direct + empty job�
 | Teaching | 能逐步說明 job 發布到完成的 happens-before，並解釋為何每個 wait 都要以 predicate 重查、為何不能依賴「signal N 次喚醒哪 N 個」 |
 | Contribution | Persistent Pool（RQ2 的核心處理變因） |
 
-### WP-C4 Runtime Stress and Fault Tests
+### Runtime Stress and Fault Tests（WP-C4）
 
 | 欄位 | 內容 |
 |---|---|
@@ -250,7 +268,7 @@ WP-C1 → WP-C2a（executor 基底 + worker 啟動 helper + Direct + empty job�
 | Acceptance | 在 `dev-debug`、`dev-asan` PASS；`dev-tsan` PASS 或依 `05` §7.3 waiver |
 | Contribution | Runtime 正確性證據 |
 
-### WP-C5 E2a Sequence Driver + RQ2
+### E2a Sequence Driver + RQ2（WP-C5）
 
 | 欄位 | 內容 |
 |---|---|
@@ -263,53 +281,91 @@ WP-C1 → WP-C2a（executor 基底 + worker 啟動 helper + Direct + empty job�
 
 ---
 
-## 7. File Ownership Matrix（凍結前的 SSOT；凍結時轉寫為 `docs/OWNERSHIP.tsv`，之後以 TSV 為唯一 SSOT，`01` §7）
+## 7. Module Responsibility Matrix（由 `docs/MODULE_RESPONSIBILITIES.tsv` 產生）
 
-「Owner」可修改；「Reviewer」必須審閱；其他人修改需要核准的 CCR（`07` §9.4）。
+「Implementer」是主要實作者；「Reviewer」必須在合併前審閱；`wp` 欄列出可以修改該路徑的工作包，其他工作包修改需要核准的 CCR（`07` §9.4）。第一個符合的 pattern 生效（例如 `src/runtime/pool.cpp` 先於 `src/runtime/*`）。
 
-| 路徑 | Owner | Reviewer | WP |
-|---|---|---|---|
-| `CMakeLists.txt`、`CMakePresets.json`、`cmake/*` | A | C | WP-0 |
-| `.gitignore`、`README.md` | A | B | WP-0 |
-| `include/cpulp/version.hpp`、`status.hpp`、`compute_job.hpp` | A | B、C | WP-0 |
-| `include/cpulp/matrix.hpp`、`partition.hpp`、`kernel_fp32.hpp` | 宣告：A（WP-0）；之後內容變更：B 提 CCR | A | WP-0／B |
-| `include/cpulp/kernel_i8.hpp`、`quantization.hpp`、`linear_operator.hpp` | A | B | WP-0／A |
-| `include/cpulp/affinity.hpp`、`executor.hpp` | 宣告：A（WP-0）；之後：C 提 CCR | A | WP-0／C |
-| `src/core/status.cpp` | A | B | WP-0 |
-| `src/core/matrix.cpp` | B | A | WP-B1 |
-| `src/core/partition.cpp` | B | A | WP-B2 |
-| `src/kernels/fp32_region.cpp` | B | A | WP-B3 |
-| `src/kernels/i8_region.cpp` | A | B | WP-A2 |
-| `src/quant/quantization.cpp` | A | B | WP-A1 |
-| `src/operator/linear_operator.cpp` | A | C | WP-A3 |
-| `src/runtime/affinity_linux.cpp` | C | A | WP-C1 |
-| `src/runtime/executor.cpp`、`worker_start.*`、`direct.cpp`、`empty_job.cpp`、`fault_injection.*` | C | A | WP-C2a |
-| `src/runtime/spawn.cpp` | C | A | WP-C2b |
-| `src/runtime/pool.cpp` | C | A、B | WP-C3 |
-| `src/bench/*`（除 `sequence.cpp`） | A（Starter） | B、C | WP-0 |
-| `src/bench/sequence.cpp` | C | A | WP-C5 |
-| `tests/support/*` | A（Starter） | C | WP-0 |
-| `tests/e0_registry.tsv`、`tests/fixtures/*`、`tests/CMakeLists.txt` | A（Starter；各 owner 以 patch 新增自己的 registry 列） | B、C | WP-0 |
-| `tests/reference/fp64_gemm.*` | A | B | WP-A4 |
-| `tests/reference/int64_gemm.*`、`quant_reference.*`、`fp32_tolerance.*` | B | A | WP-B4 |
-| `tests/unit/matrix_*`、`partition_*`、`kernel_fp32_*` | B | A | WP-B1–B3 |
-| `tests/unit/quant_*`、`kernel_i8_*`、`reference_fp64_*` | A | B | WP-A1、A2、A4 |
-| `tests/unit/reference_int64_*`、`reference_quant_*`、`reference_tol_*` | B | A | WP-B4 |
-| `tests/unit/affinity_*` | C | A | WP-C1 |
-| `tests/unit/status_*`、`config_*`、`raw_*` | A（Starter） | B | WP-0 |
-| `tests/integration/operator_*` | A | C | WP-A3 |
-| `tests/integration/executor_*`、`spawn_*`、`pool_*` | C | A | WP-C2a、C2b、C3 |
-| `docs/process/pool_sync_note.md` | C | A、B | WP-C3 |
-| `tests/integration/scope_*` | A（Starter） | C | WP-0／A3／C5 |
-| `tests/stress/*` | C | A | WP-C4 |
-| `configs/matrix_v1.json`、`configs/generated/*` | A | B、C | WP-0 |
-| `configs/platform/*` | C | A | WP-C1／C5 |
-| `scripts/*` | A（Starter） | B | WP-0 |
-| `analysis/common/*`、`analysis/rq1/*`、`analysis/requirements.txt` | B | C | WP-B5 |
-| `analysis/rq2/*` | C | B | WP-C5 |
-| `analysis/rq3/*` | A | B | WP-A5 |
-| `results/campaigns/*`、`results/e0/*` | 產生者：runner；提交者：A | 全體 | — |
-| `docs/ARCHITECTURE.md`、`docs/contracts/*`、`docs/process/*`（除 `pool_sync_note.md`）、`docs/decisions/*`、`docs/OWNERSHIP.tsv`、`docs/PROVENANCE.md` | A | B、C | — |
+權威來源是 TSV；本表由下列命令產生，請勿手改。TSV 修改後重新產生並貼上：
+
+```bash
+python3 -B scripts/check_responsibilities.py --render
+```
+
+（凍結前的手寫版本是本表的前身；轉寫為 TSV 後以 TSV 為準，`01` §7。）
+
+| Path | Implementer | Reviewer | WP | Note |
+|---|---|---|---|---|
+| `CMakeLists.txt` | A | C | WP-0 | - |
+| `CMakePresets.json` | A | C | WP-0 | - |
+| `cmake/*` | A | C | WP-0 | - |
+| `.gitignore` | A | B | WP-0 | - |
+| `README.md` | A | B | WP-0 | - |
+| `CONTRIBUTING.md` | A | B;C | WP-0 | team workflow; changes agreed by all three members |
+| `include/cpulp/version.hpp` | A | B;C | WP-0 | - |
+| `include/cpulp/status.hpp` | A | B;C | WP-0 | - |
+| `include/cpulp/compute_job.hpp` | A | B;C | WP-0 | - |
+| `include/cpulp/matrix.hpp` | A | A | WP-0 | declaration A (WP-0); later content changes: B via CCR |
+| `include/cpulp/partition.hpp` | A | A | WP-0 | declaration A (WP-0); later content changes: B via CCR |
+| `include/cpulp/kernel_fp32.hpp` | A | A | WP-0 | declaration A (WP-0); later content changes: B via CCR |
+| `include/cpulp/kernel_i8.hpp` | A | B | WP-0;WP-A2 | - |
+| `include/cpulp/quantization.hpp` | A | B | WP-0;WP-A1 | - |
+| `include/cpulp/linear_operator.hpp` | A | B | WP-0;WP-A3 | - |
+| `include/cpulp/affinity.hpp` | A | A | WP-0 | declaration A (WP-0); later: C via CCR |
+| `include/cpulp/executor.hpp` | A | A | WP-0 | declaration A (WP-0); later: C via CCR |
+| `src/CMakeLists.txt` | A | C | WP-0 | - |
+| `src/*/CMakeLists.txt` | A | C | WP-0 | per-module build files (M1 addition) |
+| `src/core/status.cpp` | A | B | WP-0 | - |
+| `src/core/stub_hook.hpp` | A | B | WP-0 | M1 addition (internal) |
+| `src/core/trace.*` | A | C | WP-0 | M1 addition (CPULP_TRACE, 05 §6) |
+| `src/core/compute_job.cpp` | A | B;C | WP-0 | M1 addition: validate_job TU (placement pending A's confirmation) |
+| `src/core/matrix.cpp` | B | A | WP-B1 | - |
+| `src/core/partition.cpp` | B | A | WP-B2 | - |
+| `src/kernels/fp32_region.cpp` | B | A | WP-B3 | - |
+| `src/kernels/i8_region.cpp` | A | B | WP-A2 | - |
+| `src/quant/quantization.cpp` | A | B | WP-A1 | - |
+| `src/operator/linear_operator.cpp` | A | C | WP-A3 | - |
+| `src/runtime/affinity_linux.cpp` | C | A | WP-C1 | - |
+| `src/runtime/spawn.cpp` | C | A | WP-C2b | - |
+| `src/runtime/pool.cpp` | C | A;B | WP-C3 | - |
+| `src/runtime/*` | C | A | WP-C2a | executor.cpp, executor_impl.hpp (M1 addition), worker_start.*, direct.cpp, empty_job.cpp, fault_injection.* |
+| `src/bench/sequence.*` | C | A | WP-C5 | - |
+| `src/bench/*` | A | B;C | WP-0 | - |
+| `tests/CMakeLists.txt` | A | B;C | WP-0 | - |
+| `tests/e0_registry.tsv` | A | B;C | WP-0 | members add their own rows by patch |
+| `tests/fixtures/*` | A | B;C | WP-0 | - |
+| `tests/support/*` | A | C | WP-0 | - |
+| `tests/reference/CMakeLists.txt` | A | B | WP-0 | - |
+| `tests/reference/fp64_gemm.*` | A | B | WP-A4 | - |
+| `tests/reference/*` | B | A | WP-B4 | - |
+| `tests/unit/matrix_*` | B | A | WP-B1 | - |
+| `tests/unit/partition_*` | B | A | WP-B2 | - |
+| `tests/unit/kernel_fp32_*` | B | A | WP-B3 | - |
+| `tests/unit/quant_*` | A | B | WP-A1 | - |
+| `tests/unit/kernel_i8_*` | A | B | WP-A2 | - |
+| `tests/unit/reference_fp64_*` | A | B | WP-A4 | - |
+| `tests/unit/reference_*` | B | A | WP-B4 | - |
+| `tests/unit/affinity_*` | C | A | WP-C1 | - |
+| `tests/unit/status_*` | A | B | WP-0 | - |
+| `tests/unit/config_*` | A | B | WP-0 | - |
+| `tests/unit/raw_*` | A | B | WP-0 | - |
+| `tests/unit/sha256_*` | A | B | WP-0 | M1 addition (E0-U-SHA-01) |
+| `tests/unit/compute_job_*` | A | B;C | WP-0;WP-B3;WP-A2;WP-C2a | M1 addition: E0-U-JOB cases span the B3/A2/C2a factories |
+| `tests/integration/operator_*` | A | C | WP-A3 | - |
+| `tests/integration/executor_*` | C | A | WP-C2a;WP-C2b;WP-C3 | - |
+| `tests/integration/spawn_*` | C | A | WP-C2b | - |
+| `tests/integration/pool_*` | C | A | WP-C3 | - |
+| `tests/integration/scope_*` | A | C | WP-0;WP-A3;WP-C5 | - |
+| `tests/integration/release_*` | A | C | WP-0;WP-C5 | M1 addition (E0-I-REL-01/02) |
+| `tests/stress/*` | C | A | WP-C4 | - |
+| `configs/platform/*` | C | A | WP-C1;WP-C5 | - |
+| `configs/*` | A | B;C | WP-0 | - |
+| `scripts/*` | A | B | WP-0 | - |
+| `analysis/rq2/*` | C | B | WP-C5 | - |
+| `analysis/rq3/*` | A | B | WP-A5 | - |
+| `analysis/*` | B | C | WP-B5 | common/, rq1/, requirements.txt, README.md |
+| `results/*` | A | A;B;C | - | generated by the runner; imported by scripts/import_results.py, committed by A (integration) |
+| `docs/process/pool_sync_note.md` | C | A;B | WP-C3 | - |
+| `docs/*` | A | B;C | - | - |
 
 ## 8. 報告與分析分工
 

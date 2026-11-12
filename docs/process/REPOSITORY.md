@@ -1,6 +1,15 @@
-# 01 — Repository Structure（SSOT：目錄、資料管理、traceability）
+# Repository — 目錄責任、資料管理與 traceability（規劃編號 `01`）
 
-本文件定義 `cpu-linear-parallelism` repository 的目錄結構、各目錄責任、哪些內容進 Git，以及從圖表追溯回原始碼的方法。檔案層級的 ownership 以 `06_Team_Work_Packages.md` §7 為準。
+本文件定義 `cpu-linear-parallelism` repository 的目錄結構、各目錄責任、哪些內容進 Git，以及從圖表追溯回原始碼的方法。
+檔案層級的主要實作者與 reviewer 以 `docs/MODULE_RESPONSIBILITIES.tsv` 為準（`06` §7）。
+
+**§1 的目錄樹寫於設計階段；與目前 repo 的差異**：
+
+- 已存在但樹中未列出：`src/core/compute_job.cpp`、`trace.*`、`stub_hook.hpp`；`src/bench/` 的 `artifacts`、`block_plan`、`csv_enums`、`json_util`、`types`、`validation`；`tests/support/py_cases.py`、`infra_cases.py`；`scripts/formal_preflight.py`；`CONTRIBUTING.md`、`docs/README.md`、`docs/GETTING_STARTED.md`、`docs/EXPERIMENTS.md`、`docs/GLOSSARY.md`、`docs/decisions/README.md`、`docs/decisions/M1_CONTRACT_ERRATA.md`、`docs/decisions/TRANSCRIPTION_SHA256.tsv`。
+- 尚未建立：`docs/decisions/adr/`、`docs/decisions/ccr/`、`docs/platform/`、`analysis/` 的子目錄與 `requirements.txt`、`results/` 的子目錄、`docs/process/pool_sync_note.md`（WP-C3 交付）。
+- 已改變：`configs/generated/order_<campaign>.tsv` 不再進 source tree，改存於各 campaign 目錄（R2-E4）；`docs/ARCHITECTURE.md` 改寫為目前架構，原 `00` 逐字移至 `docs/decisions/ARCHITECTURE_DECISIONS.md`；責任表為 `docs/MODULE_RESPONSIBILITIES.tsv`（原 `docs/OWNERSHIP.tsv`）。
+
+文中 `00`–`09` 是規劃文件編號，對照見 `docs/GLOSSARY.md` §4。
 
 ---
 
@@ -48,7 +57,7 @@ cpu-linear-parallelism/
 │       └── sha256.hpp/.cpp        #   〔R1.1, N05〕repo 內 SHA-256（FIPS 180-4），runner 雜湊 /proc/self/exe
 ├── tests/
 │   ├── support/                   # ★ Starter：極小 test harness、guarded matrix、deterministic RNG、probe job
-│   ├── reference/                 # 獨立 oracles（由「非該模組 owner」撰寫，見 06）
+│   ├── reference/                 # 獨立 oracles（由「非該模組主要實作者」撰寫，見 06）
 │   │   ├── fp64_gemm.hpp/.cpp     #   FP32 kernel 的 FP64 reference（A 撰寫）
 │   │   ├── int64_gemm.hpp/.cpp    #   INT8 kernel 的 INT64 reference（B 撰寫）
 │   │   ├── quant_reference.hpp/.cpp # 逐字依 03 實作的參考量化器（B 撰寫）
@@ -78,13 +87,13 @@ cpu-linear-parallelism/
 │   ├── check_stubs.py             #   〔R1／R1.1〕計算 CPULP_STUB 與 CPULP_STATUS_STUB（source＋binary）（07 §5.1）
 │   ├── check_source_clean.py      #   〔R1.1〕clean-tree、無被 ignore 的 source、source_tree_sha256 重算（07 §5）
 │   ├── import_results.py          #   〔R1.1〕從 artifacts root 匯入 results/ 並核對 SHA-256（07 §5.2）
-│   └── check_ownership.py         #   patch 修改路徑 ⊆ WP 擁有的檔案
+│   └── check_responsibilities.py  #   patch 修改路徑 ⊆ 該 WP 在責任表中的路徑
 ├── analysis/                      # Python 分析（可用經核准的 numpy/pandas/matplotlib）
 │   ├── requirements.txt           #   版本釘死（需團隊核准，見 07 §4）
 │   ├── common/                    #   載入、session median、paired ratio、bootstrap、5% 分類
 │   ├── rq1/  rq2/  rq3/           #   各 RQ 的分析與圖
 │   └── README.md
-├── results/                       # 〔R1.1, N02〕只放「事後由組長匯入」的資料；執行期間不寫入
+├── results/                       # 〔R1.1, N02〕只放「事後由 A 匯入」的資料；執行期間不寫入
 │   ├── README.md                  # 資料政策（本文件 §6）
 │   ├── campaigns/<campaign_id>/   # 正式資料（進 Git，附 IMPORT_MANIFEST.json）
 │   ├── e0/<e0_group_id>/          # E0 evidence group 報告（進 Git）
@@ -92,12 +101,12 @@ cpu-linear-parallelism/
 │   ├── pilot/<pilot_id>/          # pilot（只進 summary；raw 預設不進 Git）
 │   └── scratch/                   # 個人開發（永遠 ignore）
 └── docs/                          # 〔R1, F10〕Contract Freeze 後唯一的 SSOT（對照見 §7）
-    ├── ARCHITECTURE.md            # ← 00
+    ├── ARCHITECTURE.md            # 目前架構說明（原 00 已逐字移至 decisions/ARCHITECTURE_DECISIONS.md）
     ├── contracts/                 # API.md ← 02、NUMERICAL.md ← 03、BENCHMARK.md ← 04、E0_TESTS.md ← 05
     ├── process/                   # REPOSITORY.md ← 01、WORK_PACKAGES.md ← 06、BUILD_AND_WORKFLOW.md ← 07、
     │                              # ROADMAP.md ← 09、pool_sync_note.md（WP-C3 交付）
     ├── decisions/                 # DECISIONS.md ← 08 §1–§4、RISKS.md ← 08 §5、CHANGELOG.md、adr/、ccr/
-    ├── OWNERSHIP.tsv              # 檔案 ownership 的機器可讀 SSOT（凍結時由 06 §7 轉寫一次）
+    ├── MODULE_RESPONSIBILITIES.tsv # 主要實作者／reviewer／WP 的機器可讀 SSOT（原 OWNERSHIP.tsv，由 06 §7 轉寫）
     ├── PROVENANCE.md              # 若重用任何既有程式碼，逐項聲明來源
     └── platform/                  # 選定平台的 inventory 與決策紀錄
 ```
@@ -106,28 +115,28 @@ cpu-linear-parallelism/
 
 | 目錄 | 負責什麼 | 為什麼這樣切 |
 |---|---|---|
-| `include/cpulp/` | 唯一的 public API。每個 header 對應一個模組、一個 owner | 介面與實作分開，組員可以先對著 header 寫測試與呼叫端，不必等實作完成 |
+| `include/cpulp/` | 唯一的 public API。每個 header 對應一個模組、一位主要實作者 | 介面與實作分開，組員可以先對著 header 寫測試與呼叫端，不必等實作完成 |
 | `src/core/` | 狀態碼、矩陣、分工計畫 | 所有模組都依賴它，必須最先穩定 |
 | `src/kernels/` | 兩個 region kernel 與它們的 job factory | 「共用 arithmetic」的唯一位置；FP32 與 INT8 分檔，B 與 A 不會改到同一檔 |
 | `src/quant/` | 量化、反量化、scale 驗證 | 數值規則集中一處，方便與 reference 做 bitwise 比對 |
 | `src/runtime/` | affinity 與三種 executor | Pthreads 與同步的所有細節都封裝在這裡，對外只有 `executor.hpp` |
 | `src/operator/` | 把 zeroing、量化、executor、反量化串成完整 operator | operator 的串行次序是 E3 的研究條件，集中在一個檔案方便審查 |
 | `src/bench/` | 量測流程、計時、raw 輸出 | 量測邏輯和函式庫分開：函式庫不知道自己被計時，timer 位置只由 runner 決定 |
-| `tests/reference/` | 獨立 oracles | 由非 owner 撰寫，避免「同一個人寫錯兩次而互相印證」 |
+| `tests/reference/` | 獨立 oracles | 由非主要實作者撰寫，避免「同一個人寫錯兩次而互相印證」 |
 | `tests/unit|integration|stress/` | 依測試層級分開 | CTest label 可分層執行；stress 與 sanitizer 不會拖慢日常開發 |
 | `configs/` | 實驗矩陣與平台 manifest 範本 | 實驗定義是資料，不是程式碼；生成檔進 Git 才能凍結 hash |
 | `scripts/` | 實驗 orchestration 與驗證工具 | Proposal 規定 Python 只負責 orchestration、raw data 驗證、統計與繪圖 |
 | `analysis/` | 統計與圖表 | 與 `scripts/` 分開，因為分析可以使用經核准的第三方套件，而 gate 相關腳本不行 |
 | `results/` | 依資料性質分層 | formal、E0、diagnostic、pilot、scratch 的可信度不同，不能混在同一資料夾 |
-| `docs/` | 凍結契約、決策紀錄、ownership、provenance | 讓 final report 的方法章節有可引用的來源 |
+| `docs/` | 凍結契約、決策紀錄、責任表、provenance | 讓 final report 的方法章節有可引用的來源 |
 
 ## 3. Public API 與內部檔案
 
 | 類別 | 檔案 | 規則 |
 |---|---|---|
 | **Public API** | `include/cpulp/*.hpp` | 修改即為契約變更，必須走 Contract Change Request（`07` §9.4）並升版本；header 與 `docs/contracts/API.md` 必須一致 |
-| Starter 內部 API | `src/bench/*.hpp`、`tests/support/*.hpp` | 可由 Starter owner（組長）在不改語意的前提下調整；語意變更同樣要 CCR |
-| 模組內部 | `src/<module>/*.cpp`、`src/runtime/fault_injection.hpp` | 由 owner 自由實作，只要滿足 `02` 的可觀測契約與 `05` 的測試 |
+| Starter 內部 API | `src/bench/*.hpp`、`tests/support/*.hpp` | 可由 Starter 的主要實作者（A）在不改語意的前提下調整；語意變更同樣要 CCR |
+| 模組內部 | `src/<module>/*.cpp`、`src/runtime/fault_injection.hpp` | 由主要實作者自由實作，只要滿足 `02` 的可觀測契約與 `05` 的測試 |
 
 ## 4. 平行開發與整合順序
 
@@ -145,17 +154,17 @@ cpu-linear-parallelism/
 4. `linear_operator`（A3）：benchmark runner 的 scope 流程依賴它。
 5. `Pool`（C3）：E1 的主要 runtime，也是最長的工作。
 
-## 5. 如何避免組員互相修改同一份 source
+## 5. 如何避免成員互相修改同一份 source
 
-1. **一檔一 owner**：`docs/OWNERSHIP.tsv` 列出每個路徑的 owner 與 reviewer（凍結前以 `06` §7 為 SSOT，凍結時轉寫為 TSV，之後 TSV 是唯一 SSOT，見 §7）。
-2. **header 由 owner 實作、由組長守門**：public header 的宣告在 skeleton 階段就由組長依本契約寫好；之後只有經核准的 CCR 才能修改。
-3. **共用檔案最少化**：真正會被多人碰到的只有 `CMakeLists.txt`（各子目錄有自己的 `CMakeLists.txt`）、`tests/CMakeLists.txt`（每人一個 `tests/unit/<module>_*.cpp`，註冊用 glob 或分檔 include 避免同時改同一行）、`docs/contracts/CHANGELOG.md`（只由組長編輯）。
-4. **自動檢查**：`scripts/check_ownership.py` 讀取 patch 的修改路徑，若包含非該 WP 擁有的檔案就拒絕，除非附上核准的 CCR 編號。
+1. **每個路徑一位主要實作者**：`docs/MODULE_RESPONSIBILITIES.tsv` 列出每個路徑的主要實作者（`implementer`）與 reviewer（**目前**就以 TSV 為唯一 SSOT；`WORK_PACKAGES.md` §7 的表格由 `check_responsibilities.py --render` 產生，不手動維護）。
+2. **header 由主要實作者實作、變更由 A 協調**：public header 的宣告在 skeleton 階段就由 A 依本契約寫好；之後只有經核准的 CCR 才能修改。
+3. **共用檔案最少化**：真正會被多人碰到的只有 `CMakeLists.txt`（各子目錄有自己的 `CMakeLists.txt`）、`tests/CMakeLists.txt`（每人一個 `tests/unit/<module>_*.cpp`，註冊用 glob 或分檔 include 避免同時改同一行）、`docs/decisions/CHANGELOG.md`（由 A 編輯）。
+4. **本機檢查**：`scripts/check_responsibilities.py` 讀取 patch 的修改路徑，若包含不屬於該 WP 的檔案就回報 FAIL；附上 `--ccr` 編號時工具只記錄，由 reviewer 與 A 人工核對 CCR。
 5. **需要別人的東西時**：寫在自己測試檔裡的 test double（例如 probe job、serial loop），不要去改別人的實作。
 
 ## 6. 結果資料管理
 
-〔R1.1, N02〕**執行期間所有輸出都寫到 source checkout 之外的 artifacts root**（`<artifacts-root>/{e0,campaigns,pilot,diagnostics}/…`，`07` §5.2）。這樣 formal 的 clean-tree 檢查（每個 session 啟動前都做）不會因為前一個 session 的輸出而失敗。下表的「路徑」是**匯入後**在 repo 中的位置；匯入由組長以 `scripts/import_results.py` 手動執行，逐檔核對 SHA-256 並寫入 `IMPORT_MANIFEST.json`，再由組長 commit。
+〔R1.1, N02〕**執行期間所有輸出都寫到 source checkout 之外的 artifacts root**（`<artifacts-root>/{e0,campaigns,pilot,diagnostics}/…`，`07` §5.2）。這樣 formal 的 clean-tree 檢查（每個 session 啟動前都做）不會因為前一個 session 的輸出而失敗。下表的「路徑」是**匯入後**在 repo 中的位置；匯入由 A 以 `scripts/import_results.py` 手動執行，逐檔核對 SHA-256 並寫入 `IMPORT_MANIFEST.json`，再由 A commit。
 
 ### 6.1 資料分類
 
@@ -200,27 +209,27 @@ final report 的圖表
 1. Formal mode 只接受：`dirty = false`，且 runner 自行計算的 `binary_sha256` 等於 E0 evidence group 的 formal candidate（`04` §1.1、`05` §7）。Git short SHA 單獨不足以識別 binary。
 2. 每一列 raw data 都能單獨對應回一個 config、一個 session、一個確切的 binary 與一份 manifest；不靠檔名猜測。
 3. 分析腳本只讀 raw 與 manifest，不手動修改 raw；任何排除都以「規則 + 列出被排除的 row ID」記錄在 derived 結果中。
-4. 正式 campaign 開始與結束時，由組長手動建立 annotated tag（例如 `campaign-<id>-start`）。這是組長的 Git 操作，Agent 不執行。
+4. 正式 campaign 開始與結束時，由 A 手動建立 annotated tag（例如 `campaign-<id>-start`）。
 
 ## 7. 正式 repository 的文件 SSOT〔R1, F10〕
 
-r0 只說「凍結後把 02–05 複製到 `docs/contracts/`」，留下兩個問題：(1) 01、06、07、08、09 中同樣具規範性的內容（目錄規則、ownership、build identity、決策狀態）沒有正式歸屬；(2) 規劃目錄與 repo 會同時存在兩份可編輯的版本。R1 的規則：
+r0 只說「凍結後把 02–05 複製到 `docs/contracts/`」，留下兩個問題：(1) 01、06、07、08、09 中同樣具規範性的內容（目錄規則、責任分工、build identity、決策狀態）沒有正式歸屬；(2) 規劃目錄與 repo 會同時存在兩份可編輯的版本。R1 的規則：
 
 | 本規劃文件 | 凍結後在 repo 中的唯一 SSOT | 備註 |
 |---|---|---|
-| `00_Architecture_Overview.md` | `docs/ARCHITECTURE.md` | Inventory（§2）屬歷史紀錄，可移到附錄 |
+| `00_Architecture_Overview.md` | `docs/decisions/ARCHITECTURE_DECISIONS.md`（逐字；`docs/ARCHITECTURE.md` 另寫目前架構） | Inventory（§2）屬歷史紀錄 |
 | `01_Repository_Structure.md` | `docs/process/REPOSITORY.md` | 含本節對照表 |
 | `02_API_Contract.md` | `docs/contracts/API.md` | 與 `include/cpulp/*.hpp` 不一致時，以 API.md 為準並修正 header（經 CCR） |
 | `03_Numerical_Contract.md` | `docs/contracts/NUMERICAL.md` | — |
 | `04_Benchmark_Contract.md` | `docs/contracts/BENCHMARK.md` | §5.6 的 enum 對照同時是 `validate_raw.py` 的來源 |
 | `05_E0_Test_Plan.md` | `docs/contracts/E0_TESTS.md` | — |
-| `06_Team_Work_Packages.md` | `docs/process/WORK_PACKAGES.md`；**ownership 表改由 `docs/OWNERSHIP.tsv` 為 SSOT** | WORK_PACKAGES.md 的表格由 `check_ownership.py --render` 從 TSV 產生，不手改 |
+| `06_Team_Work_Packages.md` | `docs/process/WORK_PACKAGES.md`；**責任表改由 `docs/MODULE_RESPONSIBILITIES.tsv` 為 SSOT** | WORK_PACKAGES.md 的表格由 `check_responsibilities.py --render` 從 TSV 產生，不手改 |
 | `07_GitHub_and_Build_Workflow.md` | `docs/process/BUILD_AND_WORKFLOW.md` | — |
 | `08_Risks_and_Open_Decisions.md` | `docs/decisions/DECISIONS.md`（§1–§4）、`docs/decisions/RISKS.md`（§5） | Checklist（§6）完成後作為凍結紀錄存入 CHANGELOG |
 | `09_Implementation_Roadmap.md` | `docs/process/ROADMAP.md` | — |
 
 規則：
 
-1. **凍結當下一次性轉寫**；轉寫 commit 之後，`/home/meizz/pp-final/m0a-design/` 成為唯讀的歷史設計紀錄，**不再修改**。所有後續變更只在 repo 內、經 CCR（`07` §9.4）進行。
+1. **凍結當下一次性轉寫**；轉寫 commit 之後，repo 外的規劃目錄成為唯讀的歷史設計紀錄，**不再修改**。所有後續變更只在 repo 內、經 CCR（`07` §9.4）進行。
 2. 轉寫只改檔名與 repo 內的相對連結，不改規範內容；轉寫 commit 的訊息列出每份檔案的 SHA-256 對照，方便審查。
 3. Repo 中的文件以 SSOT 為唯一定義；`README.md` 只放命令與連結。

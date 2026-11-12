@@ -1,6 +1,23 @@
-# 09 — Implementation Roadmap（SSOT：里程碑、dependency graph、第一個實作 milestone）
+# Roadmap — 里程碑與相依關係（規劃編號 `09`）
 
-今天是 2026-11-08（日）。Proposal Table 2 原訂 11/12 前完成介面整合、E0 與 executors，11/13–12/02 進行主 benchmark（P p.5）。目前尚未有任何程式，因此以下時程**相對 Proposal 平移約 9–10 天**。這是時程變動，不改變研究契約（`08` C-05）。Final report 必須說明此變動。
+## 目前狀態
+
+| Milestone | 狀態 |
+|---|---|
+| M0 Contract Review & Freeze | **部分完成**：契約已轉寫進 `docs/contracts/`，Starter 依其實作；`docs/decisions/CHANGELOG.md` 的 Contract Freeze Checklist 尚未勾選，版本字串仍為 `cpulp_api_v0.1`，`contract-v1.0` tag 尚未建立 |
+| M1 Executable Skeleton（共用基礎設施 WP-0） | **已完成**：開發版 Starter（歷史版本：M1-R2P1）已整合進 `main`（`a26b459`） |
+| M2 FP32 Direct 垂直切片 | 尚未開始：B1、B2、B3、A4、C1、C2a 是下一步 |
+| M3–M7 | 尚未開始 |
+
+下方 §1 的日期寫於設計階段（2026-11-08），之後尚未重新排程；實際日期以團隊最新討論為準。
+相依關係（§2）與「先做 FP32 Direct 垂直切片、Pool 是關鍵路徑」的原則仍然適用。
+各工作包的內容見 [WORK_PACKAGES.md](WORK_PACKAGES.md)；文中 `06`、`07`、`08` 等規劃編號的對照見 `docs/GLOSSARY.md` §4。
+
+---
+
+## 0. 設計階段的時程背景（2026-11-08）
+
+當時是 2026-11-08（日）。Proposal Table 2 原訂 11/12 前完成介面整合、E0 與 executors，11/13–12/02 進行主 benchmark（P p.5）。當時尚未有任何程式，因此以下時程**相對 Proposal 平移約 9–10 天**。這是時程變動，不改變研究契約（`08` C-05）。Final report 必須說明此變動。
 
 ---
 
@@ -9,7 +26,7 @@
 | Milestone | 日期（2026） | 內容 | Exit criteria |
 |---|---|---|---|
 | **M0 Contract Review & Freeze** | 11/09–11/10 | 三人審閱 `00`–`09`；決定 `08` §2 的 D-xx；處理 C-01～C-12 | `08` §6 Checklist 全部勾選；契約升為 v1.0 |
-| **M1 Executable Skeleton**（WP-0） | 11/10–11/12 | 組長（可由 AI 協助產生）建立 repo 骨架，審查後手動 commit／push | 見 §3 |
+| **M1 Executable Skeleton**（WP-0） | 11/10–11/12 | A 建立共用 Starter skeleton 並逐檔審查，手動 commit／push | 見 §3 |
 | **M2 FP32 Direct 垂直切片** | 11/12–11/16 | B1、B2、B3、A4、C1、C2a（executor 基底＋Direct）；同時平行開始 A1、B4，以及〔R1〕C2b Spawn 與 C3 Pool | 見 §4 |
 | **M3 功能完成** | 11/16–11/21 | C2b Spawn、C3 Pool（兩者平行）、A2、A3、C4、C5；WP-B5 的分析核心以合成資料完成 | 開發機上 E0 的 unit、integration、stress 全部 PASS（`dev-debug`、`dev-asan`）；TSan PASS 或依 `05` §7.3 處理 |
 | **M4 平台凍結 + E0 Gate + Pilot** | 11/18–11/24 | 11/18 前完成平台 inventory；**11/21 前決定 reference platform**（DF-01～DF-03）；凍結 Pool 的 `sync_impl_id`（DF-05）；組成 E0 evidence group，並以 formal candidate 在平台上跑 E0-I-REL-01／02；pilot 只估時間預算與穩定性 | `e0_report.json` 的 gate = `PASS`（或僅含 TSan waiver 的 `PASS_WITH_WAIVERS`）；`source_rev`、candidate 的 `build_variant_id` 與 `binary_sha256`、矩陣 hash 寫入 CHANGELOG；pilot summary 完成且**沒有**修改任何門檻 |
@@ -79,7 +96,7 @@ flowchart TB
 
 | 項目 | Exit criteria |
 |---|---|
-| 結構 | `01` §1 的目錄與檔案全部存在；`docs/OWNERSHIP.tsv` 與 `06` §7 一致 |
+| 結構 | `01` §1 的目錄與檔案全部存在；`docs/MODULE_RESPONSIBILITIES.tsv`（原 `docs/OWNERSHIP.tsv`）與 `06` §7 一致 |
 | Headers | `include/cpulp/*.hpp` 依 `02` v1.0 完整宣告，可被 `#include` 並編譯 |
 | Stubs | 〔R1／R1.1, F05／N03〕每個 WP 函式都有 stub：回傳 `Status` 者用 `CPULP_STATUS_STUB(...)`，其他（含 `void noexcept` kernels）用 `CPULP_STUB(...)`；**沒有空本體 stub、沒有手寫 `kNotImplemented`、沒有任何 WP 的演算法**；`check_stubs.py` 的 source 與 binary 計數都等於 WP 函式總數 |
 | Build | 六個 presets（`07` §3）都能 configure 與 build，沒有 warning（`-Wall -Wextra -Wpedantic -Wshadow`） |
@@ -87,8 +104,8 @@ flowchart TB
 | Config | `python3 scripts/expand_matrix.py --check` 輸出 E1 108、E2 30、E3 26、主矩陣 164、E2a 18，並通過結構檢查 |
 | Build identity | 〔R1, F01〕每個 preset 的 `build_info.json` 含 `source_rev`、`source_tree_sha256`、`build_variant_id`、`binaries` SHA-256、`stub_count`；同一 source 的不同 presets 得到不同 `build_variant_id`、相同 `source_tree_sha256`；〔R1.1, N05〕`binaries` 在 clean 與 incremental build 後都等於直接 `sha256sum` 的結果 |
 | Artifacts | 〔R1.1, N02〕任何 runner／gate 命令在 `--artifacts-root` 指向 repo 內部時拒絕執行；執行兩次 pilot session 後 `git status --porcelain` 仍為空 |
-| 審查 | 組長逐檔審查；B 審 `matrix`／`partition`／`kernel_fp32` 宣告；C 審 `affinity`／`executor` 宣告與 `tests/support` |
-| Git | 組長手動 commit 並 push 到 `main`，建立 `contract-v1.0` tag；Agent 不執行 |
+| 審查 | A 逐檔審查；B 審 `matrix`／`partition`／`kernel_fp32` 宣告；C 審 `affinity`／`executor` 宣告與 `tests/support` |
+| Git | A 手動 commit 並 push 到 `main`（已完成）；建立 `contract-v1.0` tag（尚未建立） |
 
 ## 4. M2：FP32 Direct 垂直切片
 
@@ -115,7 +132,7 @@ flowchart TB
 
 | 項目 | 內容 |
 |---|---|
-| 整合日 | 每週三、日由組長整合（`07` §9.2）；每次只合併一個 WP 的一個版本 |
+| 整合日 | 每週三、日由 A（整合協調）整合（`07` §9.2）；每次只合併一個 WP 的一個版本 |
 | 同步會議 | 每週兩次、每次 15 分鐘：每人報告「完成／卡住／需要誰的介面」 |
-| Teach-back | 每個 WP 合併前，owner 對另外兩人做 10 分鐘講解（`06` 各 WP 的 Teaching 欄） |
+| Teach-back | 每個 WP 合併前，主要實作者對另外兩人做 10 分鐘講解（`06` 各 WP 的 Teaching 欄） |
 | 契約變更 | 只走 CCR（`07` §9.4）；不在整合日臨時修改 public header |

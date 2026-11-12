@@ -1,14 +1,14 @@
-# CHANGELOG (owner: A; lead-edited only)
+# Project Changelog
 
-## Unreleased — M1 / WP-0 executable skeleton (staged, not committed)
+## Starter Development Baseline — M1 / WP-0
 
-- Starter skeleton generated in a staging tree outside the repository; the lead integrates it manually.
-- Contract errata M1-C1..C3 recorded in `docs/decisions/M1_CONTRACT_ERRATA.md` (pending lead approval).
+- Starter skeleton was prepared in an isolated staging tree and subsequently integrated into the team repository by the integration coordinator.
+- Contract clarifications C1–C3 are implemented in the Starter; formal approval status is tracked only in `docs/decisions/M1_CONTRACT_ERRATA.md`.
 - `docs/` transcribed verbatim from the R1.1 planning set (SHA-256 map in `docs/decisions/TRANSCRIPTION_SHA256.tsv`).
 - Version strings are still the pre-freeze values (`cpulp_api_v0.1`); the lead bumps them at `contract-v1.0`.
 - Frozen matrix SHA-256 (to be recorded at freeze): see README / REVIEW evidence.
 
-## Unreleased — M1-R1 infrastructure repair (staged, not committed)
+## Starter Infrastructure Repair — M1-R1
 
 - F01 single formal authorization: `scripts/formal_preflight.py`, used by `cpulp_bench --mode formal`
   (child process, fail closed) and `run_campaign.py --mode formal`; requires complete E0 evidence.
@@ -18,14 +18,21 @@
 - F05 `e0_gate.py` re-hashes every executable listed in `build_info.json`.
 - F06 `build_variant_id` includes linker flags / linker identity / `cpulp_bench` link inputs; limits in `build_info.json` `build_variant_id_scope`.
 
-## Unreleased — M1-R2 lean simplification (staged, not committed)
+## Starter Lean Simplification — M1-R2
 
 - L1 formal authority = `run_campaign.py` (one preflight per invocation, light per-session check) +
   `import_results.py` validation; `cpulp_bench` runs no Python and refuses direct `--mode formal`.
 - L3 no script hashes compiled into C++; `source_rev` is provenance at formal entry when
   `source_tree_sha256` and binary SHA match; Python path removed from `build_variant_id` inputs.
 - L4 formal order frozen per campaign (order copy + seed + hash + validation in the campaign directory).
-- Contract wording changes are PROPOSED errata R2-E1..E4 (`M1_CONTRACT_ERRATA.md`), pending team approval.
+- R2-E1–E4 are ACCEPTED for Starter development; `M1_CONTRACT_ERRATA.md` is the authority for the approval scope. Formal Contract v1.0 remains pending.
+
+## Unreleased — Documentation and Developer Onboarding
+
+- Reorganized README, Getting Started, Architecture, Experiments, Glossary and Contributing around the three team members' actual development workflows.
+- Preserved the original design-stage architecture in `docs/decisions/ARCHITECTURE_DECISIONS.md`.
+- Renamed the file responsibility table to `docs/MODULE_RESPONSIBILITIES.tsv` (`implementer` replaces the people-assignment column `owner`) and its checker to `scripts/check_responsibilities.py`; added `CONTRIBUTING.md` responsibility row.
+- API, numerical rules, benchmark configuration and E0 IDs are unchanged. The script rename changes `source_tree_sha256`; there is no genuine E0 evidence to invalidate.
 
 ## Frozen input hashes (machine-readable; read by `scripts/formal_preflight.py`)
 
