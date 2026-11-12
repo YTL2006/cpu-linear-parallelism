@@ -1,0 +1,371 @@
+// src/bench/scopes.cpp — Starter (WP-0, owner A). Scope flow skeleton (06 WP-0): it calls the
+// WP functions in the 04 §2.3 order. At the skeleton stage the first WP call returns
+// NOT_IMPLEMENTED (or exits 77), so this flow is compiled but UNVERIFIED end to end.
+#include "bench/scopes.hpp"
+
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <memory>
+
+#include "bench/inputs.hpp"
+#include "bench/timing.hpp"
+#include "cpulp/executor.hpp"
+#include "cpulp/kernel_fp32.hpp"
+#include "cpulp/kernel_i8.hpp"
+#include "cpulp/linear_operator.hpp"
+#include "cpulp/version.hpp"
+
+namespace cpulp::bench {
+
+bool is_not_implemented(const Status& st) noexcept {
+  return std::strcmp(to_string(st.code), "not_implemented") == 0;
+}
+
+namespace {
+
+void set_error(SampleRecord* r, const Status& st) {
+  r->error_code = to_string(st.code);
+  r->error_site = st.site != nullptr ? st.site : "";
+  r->sys_errno = st.sys_errno;
+}
+
+RecordStatus status_for(const Status& st) {
+  if (st.ok()) return RecordStatus::kValid;
+  return is_not_implemented(st) ? RecordStatus::kNotRun : RecordStatus::kInvalid;
+}
+
+SampleRecord component_row(const SampleRecord& base, SetupComponent c, std::int64_t elapsed,
+                           const Status& st, std::int64_t index) {
+  SampleRecord r = base;
+  r.sample_kind = SampleKind::kSetupComponent;
+  r.component = to_csv(c);
+  r.sample_index = index;
+  r.elapsed_ns = st.ok() ? elapsed : -1;
+  r.status = status_for(st);
+  set_error(&r, st);
+  return r;
+}
+
+void fill_exec(SampleRecord* r, const OperatorCallInfo& info, DType dtype) {
+  r->active_p = static_cast<std::int64_t>(info.exec.active_p);
+  r->threads_created = static_cast<std::int64_t>(info.exec.threads_created);
+  r->threads_joined = static_cast<std::int64_t>(info.exec.threads_joined);
+  r->generation = static_cast<std::int64_t>(info.exec.generation);
+  if (dtype == DType::kW8A8) r->scale_x = hexfloat(info.scale_x);
+}
+
+}  // namespace
+
+SampleRecord base_record(const ConfigRow& row, const SessionContext& session,
+                         const BlockInputs* inputs, std::int64_t execution_order) {
+  SampleRecord r;
+  r.config_id = row.config_id;
+  r.experiments = row.experiments;
+  r.family = row.family;
+  r.m = static_cast<std::int64_t>(row.shape.m);
+  r.k = static_cast<std::int64_t>(row.shape.k);
+  r.n = static_cast<std::int64_t>(row.shape.n);
+  r.ldx = r.k;   // formal runs are contiguous (D-27)
+  r.ldw = r.n;
+  r.ldy = r.n;
+  r.dtype = to_csv(row.dtype);
+  r.numerical_contract = row.dtype == DType::kFp32 ? kFp32NumericalContract : kW8A8NumericalContract;
+  r.kernel_id = row.dtype == DType::kFp32 ? kFp32KernelId : kI8KernelId;
+  r.executor = to_csv(row.executor);
+  r.partition = to_csv(row.partition);
+  r.requested_p = static_cast<std::int64_t>(row.requested_p);
+  r.capacity = static_cast<std::int64_t>(row.requested_p);
+  r.cpu_map_id = session.cpu_map_id;
+  r.scope = to_csv(row.scope);
+  r.execution_order = execution_order;
+  r.sequence_r = static_cast<std::int64_t>(row.sequence_r);
+  r.input_seed = std::to_string(session.input_seed);
+  if (inputs != nullptr && inputs->ready) {
+    r.x_hash = hex64(inputs->x_hash);
+    r.w_hash = hex64(inputs->w_hash);
+  }
+  return r;
+}
+
+SampleRecord unrun_record(const ConfigRow& row, const SessionContext& session,
+                          const BlockInputs* inputs, std::int64_t execution_order,
+                          const Status& st) {
+  SampleRecord r = base_record(row, session, inputs, execution_order);
+  r.sample_kind = SampleKind::kValidationPre;
+  r.correctness = Correctness::kNotChecked;
+  r.status = st.ok() ? RecordStatus::kNotRun : status_for(st);
+  set_error(&r, st);
+  return r;
+}
+
+Status prepare_block(const std::vector<ConfigRow>& rows, const SessionContext& session,
+                     InjectNonFinite inject, BlockInputs* in) {
+  if (rows.empty()) return Status{ErrorCode::kInvalidArgument, 0, "prepare_block.empty"};
+  in->family = rows.front().family;
+  in->shape = rows.front().shape;
+  bool any_fp32 = false, any_w8a8 = false;
+  for (const ConfigRow& r : rows) {
+    if (r.family != in->family || r.shape.m != in->shape.m || r.shape.k != in->shape.k ||
+        r.shape.n != in->shape.n)
+      return Status{ErrorCode::kInvalidArgument, 0, "prepare_block.mixed_shapes"};
+    (r.dtype == DType::kFp32 ? any_fp32 : any_w8a8) = true;
+  }
+  const Shape& s = in->shape;
+  Status st = Matrix<float>::allocate(s.m, s.k, s.k, &in->x);
+  if (!st.ok()) return st;
+  st = Matrix<float>::allocate(s.k, s.n, s.n, &in->w);
+  if (!st.ok()) return st;
+  const F32View xv = in->x.view();
+  const F32View wv = in->w.view();
+  fill_uniform(xv.data, s.m, s.k, s.k, derive_seed(session.input_seed, in->family, s.m, "X"));
+  fill_uniform(wv.data, s.k, s.n, s.n, derive_seed(session.input_seed, in->family, s.m, "W"));
+  switch (inject) {
+    case InjectNonFinite::kXNan: xv.data[0] = std::numeric_limits<float>::quiet_NaN(); break;
+    case InjectNonFinite::kXInf: xv.data[0] = std::numeric_limits<float>::infinity(); break;
+    case InjectNonFinite::kWNan: wv.data[0] = std::numeric_limits<float>::quiet_NaN(); break;
+    case InjectNonFinite::kWInf: wv.data[0] = std::numeric_limits<float>::infinity(); break;
+    case InjectNonFinite::kNone: break;
+  }
+  st = validate_finite(as_const(xv));
+  if (!st.ok()) return st;
+  st = validate_finite(as_const(wv));
+  if (!st.ok()) return st;
+  in->x_hash = fnv1a64_logical(xv.data, sizeof(float), s.m, s.k, s.k);
+  in->w_hash = fnv1a64_logical(wv.data, sizeof(float), s.k, s.n, s.n);
+  in->ready = true;
+  if (any_fp32) {
+    st = build_fp32_reference(as_const(xv), as_const(wv), &in->ref);
+    if (!st.ok()) return st;
+  }
+  if (any_w8a8) {
+    st = build_w8a8_reference(as_const(xv), as_const(wv), &in->ref);
+    if (!st.ok()) return st;
+  }
+  return Status{};
+}
+
+Status verify_block_inputs(const BlockInputs& in) {
+  if (!in.ready) return Status{};
+  const Shape& s = in.shape;
+  const ConstF32View xv = in.x.view();
+  const ConstF32View wv = in.w.view();
+  if (fnv1a64_logical(xv.data, sizeof(float), s.m, s.k, s.k) != in.x_hash ||
+      fnv1a64_logical(wv.data, sizeof(float), s.k, s.n, s.n) != in.w_hash)
+    return Status{ErrorCode::kValidationFailed, 0, "block.input_hash_changed"};
+  return Status{};
+}
+
+Status run_config(const ConfigRow& row, const SessionContext& session, const BlockInputs& in,
+                  std::int64_t execution_order, std::vector<SampleRecord>* out) {
+  if (row.scope != Scope::kOperatorPreallocatedV1 && row.scope != Scope::kComputePrequantizedV1)
+    return Status{ErrorCode::kInvalidArgument, 0, "run_config.scope"};
+  const std::size_t first_row = out->size();
+  const bool w8 = row.dtype == DType::kW8A8;
+  const bool op_scope = row.scope == Scope::kOperatorPreallocatedV1;
+  const Shape& s = in.shape;
+  const SampleRecord base = base_record(row, session, &in, execution_order);
+  Status first;
+  auto note = [&first](const Status& st) {
+    if (first.ok() && !st.ok()) first = st;
+  };
+
+  struct Buffers {
+    Matrix<float> y;
+    W8A8Workspace ws;
+    W8A8PreparedWeights pw;
+  };
+  CallerPlacement placement;
+  std::unique_ptr<Executor> executor;
+  auto buf = std::make_unique<Buffers>();
+  PartitionPlan plan;
+
+  // ---- setup_v1 components (04 §2.5) ----
+  const std::int64_t setup_t0 = now_ns();
+  std::int64_t t0 = setup_t0;
+  Status st = placement.acquire(session.cpu_map, row.requested_p);                  // S0
+  std::int64_t t1 = now_ns();
+  out->push_back(component_row(base, SetupComponent::kCallerAffinity, t1 - t0, st, 0));
+  note(st);
+  if (first.ok()) {                                                                   // S1
+    t0 = now_ns();
+    st = Matrix<float>::allocate(s.m, s.n, s.n, &buf->y);
+    if (st.ok()) zero_logical(buf->y.view());   // first-touch on the pinned caller
+    if (st.ok() && w8) st = make_w8a8_workspace(s, &buf->ws);
+    t1 = now_ns();
+    out->push_back(component_row(base, SetupComponent::kAllocFirstTouch, t1 - t0, st, 0));
+    note(st);
+  }
+  if (first.ok()) {                                                                   // S2
+    t0 = now_ns();
+    st = Status{};
+    if (w8) {
+      st = prepare_w8a8_weights(as_const(in.w.view()), &buf->pw);
+      if (st.ok()) buf->pw.w_hash = in.w_hash;
+    }
+    t1 = now_ns();
+    SampleRecord r = component_row(base, SetupComponent::kWeightPrep, w8 ? t1 - t0 : 0, st, 0);
+    if (!w8) r.error_site = "not_applicable";   // 04 §2.5: FP32 records 0, marked not_applicable
+    out->push_back(r);
+    note(st);
+  }
+  if (first.ok()) {                                                                   // S3
+    t0 = now_ns();
+    st = make_plan(s, row.partition, row.requested_p, &plan);
+    if (st.ok()) st = validate_plan(plan);
+    t1 = now_ns();
+    out->push_back(component_row(base, SetupComponent::kPlan, t1 - t0, st, 0));
+    note(st);
+  }
+  if (first.ok()) {                                                                   // S4
+    t0 = now_ns();
+    st = make_executor(ExecutorConfig{row.executor, row.requested_p, AffinityPolicy::kPinAndVerify},
+                       &executor);
+    if (st.ok()) st = executor->start(placement);
+    t1 = now_ns();
+    out->push_back(component_row(base, SetupComponent::kExecutorStart, t1 - t0, st, 0));
+    note(st);
+  }
+  {
+    SampleRecord r = base;
+    r.sample_kind = SampleKind::kSetupTotal;
+    r.elapsed_ns = first.ok() ? now_ns() - setup_t0 : -1;
+    r.status = status_for(first);
+    set_error(&r, first);
+    out->push_back(r);
+  }
+
+  // ---- calls ----
+  if (first.ok()) {
+    const ConstF32View xv = in.x.view();
+    const ConstF32View wv = in.w.view();
+    Fp32RegionArgs fargs{xv, wv, buf->y.view()};
+    I8RegionArgs iargs{as_const(buf->ws.xq.view()), as_const(buf->pw.wq.view()), buf->ws.acc.view()};
+    const ComputeJob job = w8 ? make_i8_job(&iargs, &plan) : make_fp32_job(&fargs, &plan);
+    const char* wait_policy = executor->wait_policy();
+    const char* sync_impl = executor->sync_impl_id();
+
+    // One call of the configured scope; only the timed region is inside t0..t1.
+    auto call = [&](OperatorCallInfo* info, std::int64_t* elapsed) -> Status {
+      Status cs;
+      if (op_scope) {
+        const std::int64_t a = now_ns();
+        cs = w8 ? linear_w8a8(xv, buf->pw, buf->y.view(), buf->ws, plan, *executor, info)
+                : linear_fp32(xv, wv, buf->y.view(), plan, *executor, info);
+        *elapsed = now_ns() - a;
+        return cs;
+      }
+      cs = w8 ? prepare_compute_w8a8(xv, buf->pw, buf->ws, &info->scale_x)   // untimed (D-39)
+              : prepare_compute_fp32(buf->y.view());
+      if (!cs.ok()) return cs;
+      const std::int64_t a = now_ns();
+      cs = executor->run(job, &info->exec);
+      *elapsed = now_ns() - a;
+      return cs;
+    };
+    auto validate = [&](const OperatorCallInfo& info, std::uint64_t* checksum) -> Status {
+      if (!w8) {
+        *checksum = checksum_f32(as_const(buf->y.view()));
+        return check_fp32_output(as_const(buf->y.view()), in.ref);
+      }
+      if (op_scope) {
+        *checksum = checksum_f32(as_const(buf->y.view()));
+        return check_w8a8_operator(as_const(buf->y.view()), info.scale_x, in.ref);
+      }
+      *checksum = checksum_i32(as_const(buf->ws.acc.view()));
+      return check_w8a8_compute(as_const(buf->ws.acc.view()), in.ref);
+    };
+    auto record = [&](SampleKind kind, std::int64_t index, const OperatorCallInfo& info,
+                      std::int64_t elapsed, const Status& cs) {
+      SampleRecord r = base;
+      r.sample_kind = kind;
+      r.sample_index = index;
+      r.wait_policy = wait_policy;
+      r.sync_impl_id = sync_impl;
+      r.elapsed_ns = cs.ok() ? elapsed : -1;
+      r.status = status_for(cs);
+      if (w8) r.scale_w = hexfloat(buf->pw.scale_w);
+      fill_exec(&r, info, row.dtype);
+      set_error(&r, cs);
+      return r;
+    };
+
+    std::uint64_t checksum_pre = 0;
+    {  // validation_pre (untimed)
+      OperatorCallInfo info;
+      std::int64_t elapsed = 0;
+      Status cs = call(&info, &elapsed);
+      if (cs.ok() && w8) cs = check_prepared_weights(as_const(buf->pw.wq.view()), buf->pw.scale_w, in.ref);
+      std::uint64_t checksum = 0;
+      if (cs.ok()) cs = validate(info, &checksum);
+      checksum_pre = checksum;
+      SampleRecord r = record(SampleKind::kValidationPre, 0, info, elapsed, cs);
+      r.elapsed_ns = -1;   // validation rows carry no timing (04 §5.2)
+      r.checksum = cs.ok() ? hex64(checksum) : "";
+      r.correctness = cs.ok() ? Correctness::kPass : Correctness::kFail;
+      out->push_back(r);
+      note(cs);
+    }
+    for (int phase = 0; phase < 2 && first.ok(); ++phase) {          // warmups, then timed
+      const SampleKind kind = phase == 0 ? SampleKind::kWarmup : SampleKind::kTimed;
+      const int count = phase == 0 ? row.warmups : row.timed;
+      for (int i = 0; i < count && first.ok(); ++i) {
+        OperatorCallInfo info;
+        std::int64_t elapsed = 0;
+        const Status cs = call(&info, &elapsed);
+        out->push_back(record(kind, i, info, elapsed, cs));
+        note(cs);
+      }
+    }
+    if (first.ok()) {  // validation_post (untimed)
+      OperatorCallInfo info;
+      std::int64_t elapsed = 0;
+      Status cs = call(&info, &elapsed);
+      std::uint64_t checksum = 0;
+      if (cs.ok()) cs = validate(info, &checksum);
+      if (cs.ok() && checksum != checksum_pre)
+        cs = Status{ErrorCode::kValidationFailed, 0, "validation.checksum_pre_post"};
+      SampleRecord r = record(SampleKind::kValidationPost, 0, info, elapsed, cs);
+      r.elapsed_ns = -1;
+      r.checksum = hex64(checksum);
+      r.correctness = cs.ok() ? Correctness::kPass : Correctness::kFail;
+      out->push_back(r);
+      note(cs);
+    }
+  }
+
+  // ---- teardown_v1: T1 stop -> T2 release resources -> T3 placement.release (04 §2.3) ----
+  t0 = now_ns();
+  Status td;
+  if (executor) {
+    const Status s1 = executor->stop();
+    if (!s1.ok()) td = s1;
+  }
+  executor.reset();
+  buf.reset();
+  const Status s3 = placement.release();
+  if (td.ok() && !s3.ok()) td = s3;
+  t1 = now_ns();
+  {
+    SampleRecord r = base;
+    r.sample_kind = SampleKind::kTeardown;
+    r.elapsed_ns = td.ok() ? t1 - t0 : -1;
+    r.status = status_for(td);
+    set_error(&r, td);
+    out->push_back(r);
+  }
+  note(td);
+
+  // 04 §2.7: any failure marks every sample of this configuration invalid (kept, not deleted);
+  // a NOT_IMPLEMENTED stub marks them not_run instead.
+  if (!first.ok()) {
+    for (std::size_t i = first_row; i < out->size(); ++i) {
+      SampleRecord& r = (*out)[i];
+      r.status = is_not_implemented(first) ? RecordStatus::kNotRun : RecordStatus::kInvalid;
+      if (r.error_code == "ok") set_error(&r, first);
+    }
+  }
+  return first;
+}
+
+}  // namespace cpulp::bench

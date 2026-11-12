@@ -1,0 +1,104 @@
+// tests/support/support_selftest.cpp — NOT an E0 case: self-test of the Starter test
+// infrastructure (harness honesty, GuardedMatrix, RNG mapping, ProbeJob). Owner: A (WP-0).
+// IDs do not start with "E0-", so no case-result record is written and e0_gate.py ignores them.
+// FIXTURE-* cases are only run as subprocesses by the SUPPORT-* cases.
+#include <unistd.h>
+
+#include <cmath>
+#include <string>
+
+#include "deterministic_rng.hpp"
+#include "guarded_matrix.hpp"
+#include "probe_job.hpp"
+#include "test_harness.hpp"
+
+namespace {
+int self_exit_code(const char* fixture) {
+  char self[4096];
+  const ssize_t n = ::readlink("/proc/self/exe", self, sizeof(self) - 1);   // path of this binary
+  if (n <= 0) return -1;
+  std::string out;
+  return cpulp::test::run_command(
+      cpulp::test::shell_quote(std::string(self, static_cast<std::size_t>(n))) + " --case " + fixture, &out);
+}
+}  // namespace
+
+// ---- fixtures (expected to be NOT_RUN / FAIL / PASS when run directly) ----
+CPULP_CASE("FIXTURE-REQUIRE-IMPLEMENTED") {
+  CPULP_REQUIRE_IMPLEMENTED((cpulp::Status{cpulp::ErrorCode::kNotImplemented, 0, "fixture"}));
+  CPULP_CHECK(true);
+}
+CPULP_CASE("FIXTURE-ZERO-CHECKS") {}
+CPULP_CASE("FIXTURE-FAILED-CHECK") { CPULP_CHECK(1 == 2); }
+CPULP_CASE("FIXTURE-VOID-STUB") {
+  CPULP_CHECK(true);
+  CPULP_STUB("FIXTURE support_selftest void stub");   // test-only stub; outside candidate scope
+}
+CPULP_CASE("FIXTURE-CHECK-THEN-NOT-RUN") {
+  CPULP_CHECK(false);
+  CPULP_TEST_NOT_WRITTEN("fixture");
+}
+CPULP_CASE("FIXTURE-PASS") { CPULP_CHECK(true); }
+
+// ---- self-tests ----
+CPULP_CASE("SUPPORT-HARNESS-01") {
+  CPULP_CHECK(self_exit_code("FIXTURE-PASS") == 0);
+  CPULP_CHECK(self_exit_code("FIXTURE-REQUIRE-IMPLEMENTED") == 77);  // kNotImplemented -> NOT_RUN
+  CPULP_CHECK(self_exit_code("FIXTURE-ZERO-CHECKS") == 1);           // 0 checks -> FAIL
+  CPULP_CHECK(self_exit_code("FIXTURE-FAILED-CHECK") == 1);
+  CPULP_CHECK(self_exit_code("FIXTURE-VOID-STUB") == 77);            // CPULP_STUB -> exit 77
+  CPULP_CHECK(self_exit_code("FIXTURE-CHECK-THEN-NOT-RUN") == 1);    // FAIL outranks NOT_RUN
+  CPULP_CHECK(self_exit_code("NO-SUCH-CASE") == 2);                  // unknown ID -> exit 2
+}
+
+CPULP_CASE("SUPPORT-GUARDED-01") {
+  cpulp::test::GuardedMatrix<float> g(3, 5, 8, -7.0f);
+  CPULP_CHECK(g.intact());
+  for (std::size_t i = 0; i < 3; ++i)
+    for (std::size_t j = 0; j < 5; ++j) g.at(i, j) = 1.0f;
+  CPULP_CHECK(g.intact());                 // logical writes keep canary and padding
+  g.at(1, 6) = 0.0f;                       // padding write is detected
+  CPULP_CHECK(!g.padding_intact());
+  cpulp::test::GuardedMatrix<float> h(2, 2, 2, 0.0f);
+  h.raw_for_selftest()[0] = 0;             // canary corruption is detected
+  CPULP_CHECK(!h.canaries_intact());
+}
+
+CPULP_CASE("SUPPORT-RNG-01") {
+  CPULP_CHECK(cpulp::bench::unit_from_u64(0) == -1.0f);
+  CPULP_CHECK(cpulp::bench::unit_from_u64(~0ULL) == static_cast<float>((1u << 24) - 1) * 0x1p-23f - 1.0f);
+  cpulp::test::DeterministicRng a(42), b(42);
+  bool same = true, in_range = true;
+  for (int i = 0; i < 1000; ++i) {
+    const float x = a.next_unit();
+    same = same && x == b.next_unit();
+    in_range = in_range && x >= -1.0f && x < 1.0f && std::isfinite(x);
+  }
+  CPULP_CHECK(same);
+  CPULP_CHECK(in_range);
+}
+
+CPULP_CASE("SUPPORT-PROBE-01") {
+  // Hand-built plan (no WP-B2 code): 5x7 output split along N into 3 regions.
+  cpulp::PartitionPlan plan;
+  plan.shape = cpulp::Shape{5, 1, 7};
+  plan.kind = cpulp::PartitionKind::kN;
+  plan.requested_p = 3;
+  plan.active_p = 3;
+  plan.regions[0] = cpulp::Region{0, 5, 0, 3};
+  plan.regions[1] = cpulp::Region{0, 5, 3, 5};
+  plan.regions[2] = cpulp::Region{0, 5, 5, 7};
+  cpulp::test::ProbeJob probe(&plan);
+  const cpulp::ComputeJob job = probe.job();
+  CPULP_CHECK(job.kind == cpulp::JobKind::kTestProbe && job.plan == &plan);
+  for (std::size_t r = 0; r < plan.active_p; ++r) job.fn(job.ctx, plan.regions[r]);   // serial loop
+  CPULP_CHECK(probe.all_covered_exactly_once());
+  CPULP_CHECK(probe.unmatched_regions() == 0);
+  for (std::size_t r = 0; r < 3; ++r) {
+    CPULP_CHECK(probe.region(r).executions.load() == 1);
+    CPULP_CHECK(pthread_equal(probe.region(r).thread, pthread_self()) != 0);
+    CPULP_CHECK(probe.region(r).cpu >= 0);
+  }
+  job.fn(job.ctx, plan.regions[1]);         // a repeated region shows up as coverage 2
+  CPULP_CHECK(!probe.all_covered_exactly_once());
+}

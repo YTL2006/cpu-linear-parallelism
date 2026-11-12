@@ -1,0 +1,676 @@
+#!/usr/bin/env python3
+"""Infrastructure negative / positive tests of M1-R1 (F01-F06, N01) and M1-R2 (L1, L3, L4).
+Owner: A (WP-0 Starter).
+Stdlib only. NOT E0 cases: IDs are SUPPORT-*, label `support`, no case result record is written
+and e0_gate.py never sees them, so the 119-ID E0 registry is unchanged.
+
+  infra_cases.py --case SUPPORT-... --variant <preset> --build-dir <build>
+
+Uses the py_cases.py driver (PASS 0 / FAIL 1 / NOT_RUN 77, 0 checks = FAIL). Every negative test
+has a positive control on the same input. Positive formal-authorization results that rely on a
+synthetic completed E0 group are FIXTURE PASS only: they prove the checker accepts complete
+evidence, never that any genuine E0 group passed.
+"""
+import sys
+
+sys.dont_write_bytecode = True
+
+import csv  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import py_cases as pc  # noqa: E402
+from py_cases import SRC, Synth, case, clean_source, py, sha256_file  # noqa: E402
+
+import capture_platform  # noqa: E402  (scripts/ is on sys.path via py_cases)
+import formal_preflight  # noqa: E402
+import make_order  # noqa: E402
+
+MAIN = os.path.join(SRC, "configs", "generated", "main_matrix_v1.tsv")
+E2A = os.path.join(SRC, "configs", "generated", "e2a_cells_v1.tsv")
+
+
+def bench_path(c):
+    return os.path.join(c.build_dir, "bin", "cpulp_bench")
+
+
+def run(cmd):
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+    return r.returncode, r.stdout
+
+
+def bench(c, *args):
+    return run([bench_path(c)] + list(args))
+
+
+def files_under(path):
+    n = 0
+    for _, _, files in os.walk(path):
+        n += len(files)
+    return n
+
+
+def write_order(c, art):
+    out = os.path.join(art, "order_test.tsv")
+    with open(out, "w", newline="") as f:
+        f.write("replicate\tblock\tposition\tconfig_id\n")
+        for rep, block, pos, cid in make_order.build_order(MAIN, E2A, 12345):
+            f.write("%s\t%s\t%d\t%s\n" % (rep, block, pos, cid))
+    return out
+
+
+def order_lines(path):
+    with open(path) as f:
+        return f.read().split("\n")[:-1]
+
+
+def write_lines(path, lines):
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    return path
+
+
+def plan_rows(path):
+    with open(path, newline="") as f:
+        return list(csv.DictReader(f, delimiter="\t"))
+
+
+def session_args(art, out, plan, block, session, replicate):
+    return ["--artifacts-root", art, "--output-dir", out, "--plan", plan, "--block", block,
+            "--session-id", session, "--replicate-id", replicate]
+
+
+def build_info(c):
+    with open(os.path.join(c.build_dir, "build_info.json")) as f:
+        return json.load(f)
+
+
+# ------------------------------------------------------------------ F01 formal entry
+@case("SUPPORT-FORMAL-01")
+def formal01(c):
+    """M1-R2 L1: cpulp_bench runs no Python preflight and certifies nothing. A direct --mode formal
+    without a campaign authorization is unsupported (exit 2, no artifact); a forged E0 report is
+    rejected by the campaign entry before any campaign directory exists."""
+    art = c.tmp("art")
+    order = write_order(c, art)
+    out = os.path.join(art, "campaigns", "f01")
+    common = session_args(art, out, MAIN, "q-m8", "f01-r1-q-m8", "r1") + ["--order", order, "--campaign-id", "f01"]
+    rc, text = bench(c, "--mode", "formal", *common)
+    print(text)
+    c.check(rc == 2 and "direct --mode formal is unsupported" in text, "direct formal without authorization: exit 2 (got %d)" % rc)
+    c.check("FORMAL PREFLIGHT" not in text, "cpulp_bench started no Python preflight")
+    c.check(not os.path.exists(out), "direct formal: no session artifact")
+    with open(bench_path(c), "rb") as f:
+        blob = f.read()
+    c.check(b"formal_preflight.py" not in blob and b"preflight_hashes" not in blob,
+            "cpulp_bench binary carries no preflight script path or pinned script hashes")
+    # Forged minimal E0 report through the campaign entry (the formal authority).
+    self_sha = bench(c, "--print-self-sha256")[1].strip()
+    gid = "e0-minimal-20000101-1"
+    os.makedirs(os.path.join(art, "e0", gid))
+    report = os.path.join(art, "e0", gid, "e0_report.json")
+    with open(report, "w") as f:
+        json.dump({"gate": "PASS", "e0_group_id": gid, "candidate": {"binary_sha256": self_sha}}, f)
+    plat = os.path.join(art, "platform.json")
+    with open(plat, "w") as f:
+        json.dump(dict(capture_platform.capture(), frozen=True), f)
+    rc, text = py("run_campaign.py", "--mode", "formal", "--artifacts-root", art, "--campaign-id", "forged",
+                  "--build-dir", c.build_dir, "--blocks", "q-m8", "--order", order, "--order-seed", "12345",
+                  "--cpu-map", "0,1,2,3,4,5,6,7", "--platform-json", plat, "--e0-report", report, "--e0-group-id", gid)
+    c.check(rc == 2 and "E0 evidence incomplete" in text and "case_records" in text,
+            "run_campaign.py formal with a forged minimal report: exit 2, evidence named (got %d)" % rc)
+    c.check(not os.path.exists(os.path.join(art, "campaigns", "forged")), "forged report: no campaign directory")
+    # Positive control: the same session arguments in pilot mode create the session files.
+    pout = os.path.join(art, "pilot", "f01")
+    rc, text = bench(c, "--mode", "pilot", *session_args(art, pout, MAIN, "q-m8", "f01p-r1-q-m8", "r1"), "--order", order)
+    c.check(rc == 77, "positive control: pilot session runs until the first stub (exit 77, got %d)" % rc)
+    with open(os.path.join(pout, "manifests", "f01p-r1-q-m8.json")) as f:
+        man = json.load(f)
+    c.check(man.get("formal_authorization_id", "missing") is None, "pilot manifest: formal_authorization_id null")
+
+
+@case("SUPPORT-FORMAL-02")
+def formal02(c):
+    """formal_preflight.check(): FIXTURE PASS for a complete synthetic group; incomplete or
+    tampered evidence rejected."""
+    s = Synth(c.tmp("ok"), clean_source())
+    fails = s.preflight()
+    c.check(fails == [], "FIXTURE PASS (not a genuine E0 PASS): complete synthetic group authorized (%s)" % fails[:3])
+    # Minimal report at the right place.
+    s = Synth(c.tmp("min"), clean_source())
+    gid = "e0-%s-20000101-1" % s.state["source_rev"][:12]
+    rdir = os.path.join(s.art, "e0", gid)
+    os.makedirs(rdir)
+    rp = os.path.join(rdir, "e0_report.json")
+    with open(rp, "w") as f:
+        json.dump({"gate": "PASS", "e0_group_id": gid, "candidate": {"binary_sha256": sha256_file(s.bench())}}, f)
+    p, frozen = s.preflight_params(report_path=rp, group_id=gid)
+    fails = s.preflight(p, frozen)
+    c.check(any("E0 evidence incomplete" in f for f in fails), "minimal report: evidence incomplete")
+    c.check(any("case_records" in f for f in fails), "minimal report: no case_records digest map")
+    c.check(any("schema_version" in f for f in fails), "minimal report: wrong schema")
+    # Tampered case record after the group was written.
+    s = Synth(c.tmp("tamper"), clean_source())
+    p, frozen = s.preflight_params()
+    rec = os.path.join(os.path.dirname(p["e0_report"]), "cases", "dev-debug", "E0-U-SYN-01.dev-debug.json")
+    with open(rec) as f:
+        data = json.load(f)
+    data["checks_executed"] = 4
+    with open(rec, "w") as f:
+        json.dump(data, f)
+    fails = s.preflight(p, frozen)
+    c.check(any("SHA-256 != report.case_records" in f for f in fails), "edited case record rejected")
+    # Report copied outside <art>/e0/<gid>/.
+    s = Synth(c.tmp("moved"), clean_source())
+    p, frozen = s.preflight_params()
+    moved = os.path.join(s.art, "moved_report.json")
+    shutil.copy(p["e0_report"], moved)
+    p["e0_report"] = moved
+    fails = s.preflight(p, frozen)
+    c.check(any("is not <artifacts-root>/e0/<e0_group_id>/e0_report.json" in f for f in fails), "report location enforced")
+    # A FAIL group (missing record) cannot authorize even if someone flips the gate field.
+    s = Synth(c.tmp("flip"), clean_source())
+    os.remove(s.record_path("E0-U-SYN-02", "release-portable"))
+    report, records = s.evaluate()
+    c.check(report["gate"] == "FAIL", "control: group with a missing record is FAIL")
+    report["gate"] = "PASS"
+    rp, _ = s.write_group(report, records)
+    p, frozen = s.preflight_params(report_path=rp, group_id=report["e0_group_id"])
+    fails = s.preflight(p, frozen)
+    c.check(any("failures is not an empty list" in f for f in fails), "flipped gate with failures rejected")
+    c.check(any("E0 evidence incomplete" in f for f in fails), "flipped gate: missing PASS entry rejected")
+    # Wrong group id argument.
+    s = Synth(c.tmp("gid"), clean_source())
+    p, frozen = s.preflight_params()
+    p["e0_group_id"] = "e0-other"
+    c.check(any("--e0-group-id" in f for f in s.preflight(p, frozen)), "--e0-group-id mismatch rejected")
+    # M1-R2 L3: a docs-only commit (new source_rev, same source_tree_sha256) does not invalidate E0.
+    s = Synth(c.tmp("docsrev"), clean_source())
+    p, frozen = s.preflight_params()
+    info = []
+    fails = s.preflight(p, frozen, state=dict(s.state, source_rev="c" * 40), info=info)
+    c.check(fails == [], "FIXTURE PASS: new source_rev with the same source_tree_sha256 accepted (%s)" % fails[:2])
+    c.check(any("provenance only" in i for i in info), "the source_rev difference is recorded as informational")
+    fails = s.preflight(p, frozen, state=dict(s.state, source_rev="c" * 40, source_tree_sha256="e" * 64))
+    c.check(any("source_tree_sha256" in f for f in fails), "implementation digest change rejected")
+    # Missing E0, wrong candidate binary, wrong plan, wrong order seed.
+    c.check(any("E0 report not provided" in f for f in s.preflight(dict(p, e0_report=None), frozen)), "missing E0 rejected")
+    other = write_lines(os.path.join(s.base, "other_plan.tsv"), order_lines(p["plans"][0][0])[:-1])
+    c.check(any("!= frozen main / E2a matrix value" in f for f in s.preflight(dict(p, plans=[(other, None)]), frozen)),
+            "plan not equal to the frozen matrix rejected")
+    c.check(any("is not make_order.py's output for seed 8" in f for f in s.preflight(dict(p, order_seed=8), frozen)),
+            "order that does not match its seed rejected")
+    c.check(any("order seed not provided" in f for f in s.preflight(dict(p, order_seed=None), frozen)),
+            "order without seed rejected")
+    with open(s.bench(), "a") as f:
+        f.write("rebuilt\n")
+    fails = s.preflight(p, frozen)
+    c.check(any("candidate.binary_sha256 != sha256" in f for f in fails), "wrong candidate binary rejected")
+
+
+@case("SUPPORT-FORMAL-03")
+def formal03(c):
+    """M1-R2 L1/L4 run_campaign.py flow (FIXTURE group; bench calls replaced by a recorder): one full
+    preflight per invocation, a light check per session, one authorization id for all sessions,
+    the order copied into the campaign, resume with another order refused."""
+    import run_campaign
+    s = Synth(c.tmp("rc"), clean_source())
+    p, frozen = s.preflight_params()
+    main_tsv, e2a_tsv = p["main_tsv"], p["e2a_tsv"]
+    bdir = s.builds["release-portable"][0]
+    counts = {"check": 0, "session": 0}
+    cmds = []
+    orig_check, orig_sc, orig_call = run_campaign.formal_preflight.check, run_campaign.session_check, run_campaign.subprocess.call
+
+    def fake_check(params, info=None, **kw):       # the real check, on the FIXTURE group
+        counts["check"] += 1
+        return orig_check(p, source_state=s.state, frozen=frozen, current_platform=s.platform, info=info)
+
+    def fake_session(root, bench_, ident, plan, is_e2a, order, git_status=None):
+        counts["session"] += 1
+        return orig_sc(root, bench_, ident, plan, is_e2a, order, git_status="")   # FIXTURE: clean tree
+
+    def fake_call(cmd):
+        cmds.append(cmd)
+        return 77
+
+    def argv(cid, seed="7", order=p["order"]):
+        return ["--mode", "formal", "--artifacts-root", s.art, "--campaign-id", cid, "--build-dir", bdir,
+                "--plan", main_tsv, "--e2a-plan", e2a_tsv, "--order", order, "--order-seed", seed,
+                "--blocks", "q-m8,up-m1,e2a", "--cpu-map", "0,1,2,3,4,5,6,7", "--platform-json", p["platform_json"],
+                "--e0-report", p["e0_report"], "--e0-group-id", p["e0_group_id"]]
+    run_campaign.formal_preflight.check, run_campaign.session_check, run_campaign.subprocess.call = fake_check, fake_session, fake_call
+    try:
+        rc = run_campaign.main(argv("c3"))
+        c.check(rc == 77, "3 sessions launched (recorder returns 77; got %d)" % rc)
+        c.check(counts == {"check": 1, "session": 3}, "1 full preflight + 3 light session checks (%s)" % counts)
+        cdir = os.path.join(s.art, "campaigns", "c3")
+        ids = {cmd[cmd.index("--formal-authorization") + 1] for cmd in cmds}
+        c.check(len(cmds) == 3 and len(ids) == 1, "one authorization id passed to all 3 sessions")
+        aid = ids.pop()
+        with open(os.path.join(cdir, "authorizations", aid + ".json")) as f:
+            auth = json.load(f)
+        c.check(auth["preflight"] == "PASS" and auth["binary_sha256"] == sha256_file(s.bench()), "authorization record PASS")
+        copy = os.path.join(cdir, "order.tsv")
+        c.check(all(cmd[cmd.index("--order") + 1] == copy for cmd in cmds) and sha256_file(copy) == sha256_file(p["order"]),
+                "sessions use the campaign's own order copy")
+        with open(os.path.join(cdir, "campaign.json")) as f:
+            cj = json.load(f)
+        c.check(cj["order_seed"] == "7" and cj["order_sha256"] == sha256_file(p["order"]) and cj["order_validation"],
+                "campaign.json records order seed, hash and validation result")
+        # Resume with another order: rejected by identity, no new session.
+        other = os.path.join(s.base, "order_other.tsv")
+        with open(other, "w") as f:
+            f.write(make_order.render_order(main_tsv, e2a_tsv, 8))
+        n = len(cmds)
+        rc = run_campaign.main(argv("c3", seed="8", order=other))
+        c.check(rc == 2 and len(cmds) == n, "resume with a different order / seed: exit 2, no session")
+        # A failing preflight creates nothing.
+        run_campaign.formal_preflight.check = lambda params, info=None, **kw: ["FIXTURE failure"]
+        rc = run_campaign.main(argv("c4"))
+        c.check(rc == 2 and not os.path.exists(os.path.join(s.art, "campaigns", "c4")), "failed preflight: no campaign directory")
+    finally:
+        run_campaign.formal_preflight.check, run_campaign.session_check, run_campaign.subprocess.call = orig_check, orig_sc, orig_call
+    # session_check negatives (no re-hash of the source tree, no E0 re-parse).
+    ident = cj
+    base = (SRC, s.bench(), ident, main_tsv, False, copy)
+    c.check(orig_sc(*base, git_status="") == [], "session_check: unchanged identity, clean tree -> OK")
+    c.check(any("dirty" in f for f in orig_sc(*base, git_status="?? new_file\n")), "session_check: dirty tree rejected")
+    with open(copy, "a") as f:
+        f.write("r1\tq-m8\t99\tsyn-a\n")
+    c.check(any("order changed" in f for f in orig_sc(*base, git_status="")), "session_check: changed order rejected")
+    with open(s.bench(), "a") as f:
+        f.write("x")
+    c.check(any("bench SHA-256 changed" in f for f in orig_sc(*base, git_status="")), "session_check: changed bench rejected")
+
+
+@case("SUPPORT-IMPORT-01")
+def import01(c):
+    """import_results.py is where formal status is validated (M1-R2 L1) and where a formal
+    import must contain complete, valid sessions (M1-R2 P1). Formal campaign directories here
+    are FIXTURES: an accepted one is a FIXTURE PASS of the importer, never a genuine formal result."""
+    art = c.tmp("art")
+    bsha, psha, esha, osha = "b" * 64, sha256_file(MAIN), sha256_file(E2A), "0" * 64
+
+    def make(name, mode="formal", man_mode="formal", auth=None, aid="A1", bin_sha=bsha, sessions=("s1",),
+             man_status="complete", exit_code=0, rows=None, index_files=("raw", "manifests")):
+        """One complete, valid formal session per entry of `sessions` unless a parameter breaks it."""
+        d = os.path.join(art, "campaigns", name)
+        os.makedirs(os.path.join(d, "manifests"))
+        os.makedirs(os.path.join(d, "raw"))
+        with open(os.path.join(d, "campaign.json"), "w") as f:
+            json.dump({"campaign_id": name, "mode": mode, "binary_sha256": bsha, "plan_sha256": psha,
+                       "e2a_plan_sha256": esha, "order_sha256": osha}, f)
+        if auth is not None:
+            os.makedirs(os.path.join(d, "authorizations"))
+            with open(os.path.join(d, "authorizations", aid + ".json"), "w") as f:
+                json.dump(dict({"preflight": "PASS", "campaign_id": name, "binary_sha256": bsha}, **auth), f)
+        status = {0: "complete", 77: "not_run", 1: "invalid"}[exit_code]
+        index = []
+        for sid in sessions:
+            with open(os.path.join(d, "manifests", sid + ".json"), "w") as f:
+                json.dump({"mode": man_mode, "session_id": sid, "campaign_id": name, "session_status": man_status,
+                           "exit_code": exit_code, "formal_authorization_id": aid, "build": {"binary_sha256": bin_sha},
+                           "contracts": {"matrix_sha256": psha, "order_sha256": osha}}, f)
+            base = dict(mode=man_mode, campaign_id=name, session_id=sid, binary_sha256=bin_sha)
+            data = rows(base) if rows else [pc.raw_row(**base), pc.raw_row(sample_index="1", **base)]
+            pc.write_csv(os.path.join(d, "raw", sid + ".csv"), data)
+            for sub, ext in (("raw", ".csv"), ("manifests", ".json")):
+                if sub in index_files:
+                    rel = "%s/%s%s" % (sub, sid, ext)
+                    index.append({"session_id": sid, "path": rel, "sha256": sha256_file(os.path.join(d, rel)),
+                                  "exit_code": exit_code, "status": status})
+        with open(os.path.join(d, "artifact_index.jsonl"), "w") as f:
+            for rec in index:
+                f.write(json.dumps(rec) + "\n")
+        return d
+
+    def imp(d):
+        return py("import_results.py", "--from", d, "--to", os.path.join(art, "imported", os.path.basename(d)))
+    # Positive: complete synthetic formal session(s).
+    rc, out = imp(make("ok", auth={}))
+    c.check(rc == 0 and os.path.isfile(os.path.join(art, "imported", "ok", "authorizations", "A1.json")),
+            "FIXTURE PASS (importer only, not a genuine formal result): complete formal session imports (%s)" % out.strip()[-160:])
+    rc, out = imp(make("ok2", auth={}, sessions=("s1", "s2")))
+    c.check(rc == 0, "FIXTURE PASS: two complete formal sessions import (%s)" % out.strip()[-160:])
+    # P1 negatives: every one is the positive fixture with exactly one defect.
+    rc, out = imp(make("empty", auth={}, sessions=()))
+    c.check(rc == 1 and "no indexed session" in out, "formal campaign with an empty index: refused")
+    c.check(not os.path.exists(os.path.join(art, "imported", "empty")), "refused import copied nothing")
+    rc, out = imp(make("dupraw", auth={}, rows=lambda b: [pc.raw_row(**b), pc.raw_row(**b)]))
+    c.check(rc == 1 and "validate_raw" in out and "duplicate key" in out, "raw with a duplicate key: refused")
+    rc, out = imp(make("badenum", auth={}, rows=lambda b: [pc.raw_row(status="skipped", **b)]))
+    c.check(rc == 1 and "unknown status value 'skipped'" in out, "raw with an unknown enum: refused")
+    rc, out = imp(make("norows", auth={}, rows=lambda b: []))
+    c.check(rc == 1 and "no data rows" in out, "raw with a header only: refused")
+    rc, out = imp(make("otherses", auth={}, rows=lambda b: [pc.raw_row(**dict(b, session_id="zz"))]))
+    c.check(rc == 1 and "do not match the session" in out, "raw rows of another session: refused")
+    rc, out = imp(make("notrun", auth={}, man_status="not_run", exit_code=77))
+    c.check(rc == 1 and "session_status='not_run'" in out and "exit_code=77" in out, "formal not_run session (exit 77): refused")
+    rc, out = imp(make("noman", auth={}, index_files=("raw",)))
+    c.check(rc == 1 and "needs exactly one" in out, "raw without its manifest in the index: refused")
+    # L1 negatives (authorization), each on an otherwise complete session.
+    rc, out = imp(make("noauth"))
+    c.check(rc == 1 and "without a campaign authorization record" in out, "formal session without authorization: refused")
+    rc, out = imp(make("failauth", auth={"preflight": "FAIL"}))
+    c.check(rc == 1 and "is not a PASS record" in out, "authorization not PASS: refused")
+    rc, out = imp(make("wrongbin", auth={}, bin_sha="c" * 64))
+    c.check(rc == 1 and "binary_sha256 differs" in out, "manifest binary != campaign binary: refused")
+    rc, out = imp(make("mixed", mode="pilot"))
+    c.check(rc == 1 and "manifest mode 'formal' in a campaign of mode 'pilot'" in out, "formal manifest in a pilot campaign: refused")
+    # Pilot policy unchanged: a real pilot campaign of not_run (stub) sessions still imports.
+    rc, out = campaign(c, art, "imp")
+    c.check(rc == 77, "pilot campaign ran to the first stub")
+    rc, out = py("import_results.py", "--from", os.path.join(art, "pilot", "imp"), "--to", os.path.join(art, "imported", "imp"))
+    c.check(rc == 0 and os.path.isfile(os.path.join(art, "imported", "imp", "IMPORT_MANIFEST.json")),
+            "pilot campaign with not_run sessions still imports (%s)" % out.strip()[-120:])
+
+
+# ------------------------------------------------------------------ F02 platform binding
+@case("SUPPORT-PLATFORM-01")
+def platform01(c):
+    s = Synth(c.tmp("ok"), clean_source())
+    r = s.gate()
+    c.check(r["gate"] == "PASS" and r["candidate"]["platform_id"] == s.platform["platform_id"],
+            "FIXTURE PASS: gate binds candidate.platform_id to the captured candidate platform")
+    c.check(s.preflight() == [], "FIXTURE PASS: same platform for E0 group, frozen manifest and this machine")
+    r = s.gate(candidate_platform=None)
+    c.check(r["gate"] == "FAIL" and r["candidate"]["platform_id"] is None and pc.has(r, "platform binding missing"),
+            "gate without --candidate-platform: FAIL, platform_id null")
+    other = pc.synthetic_platform(cpu_model="FIXTURE OTHER CPU")
+    r = s.gate(current_platform=other)
+    c.check(r["gate"] == "FAIL" and pc.has(r, "gate runs on"), "gate run on another machine than the candidate platform: FAIL")
+    edited = dict(s.platform, cores="32")
+    r = s.gate(candidate_platform=edited)
+    c.check(r["gate"] == "FAIL" and pc.has(r, "recomputed"), "edited platform manifest (stale platform_id): FAIL")
+    fails = s.preflight(current_platform=other)
+    c.check(any("is not the frozen platform" in f for f in fails), "formal on another machine: rejected")
+    # E0 group bound to platform A, formal frozen manifest and machine B.
+    s = Synth(c.tmp("ab"), clean_source())
+    p, frozen = s.preflight_params()           # group written with platform A
+    plat_b = pc.synthetic_platform(cpu_model="FIXTURE CPU B")
+    with open(p["platform_json"], "w") as f:
+        json.dump(plat_b, f)
+    fails = s.preflight(p, frozen, current_platform=plat_b)
+    c.check(any("E0 ran on another platform" in f for f in fails), "E0 platform != formal platform: rejected")
+    c.check(not any("is not the frozen platform" in f for f in fails), "(machine B matches frozen B; only the E0 binding fails)")
+    p2, frozen2 = s.preflight_params()
+    small = dict(s.platform, allowed_cpus="0-3")
+    with open(p2["platform_json"], "w") as f:
+        json.dump(small, f)
+    fails = s.preflight(p2, frozen2, current_platform=small)
+    c.check(any("not inside allowed_cpus" in f for f in fails), "CPU map outside allowed_cpus: rejected")
+    bi = build_info(c)
+    c.check("platform_id" not in bi, "real build_info.json carries no platform_id (pure compile identity)")
+    a, b = capture_platform.capture(), capture_platform.capture()
+    c.check(capture_platform.platform_id_of(a) == capture_platform.platform_id_of(b) == a["platform_id"],
+            "this machine's platform_id is stable across two captures")
+
+
+# ------------------------------------------------------------------ F03 campaign identity
+def campaign(c, art, cid, *extra, blocks="q-m8", seed="1", cpu_map=""):
+    return py("run_campaign.py", "--mode", "pilot", "--artifacts-root", art, "--campaign-id", cid,
+              "--build-dir", c.build_dir, "--blocks", blocks, "--input-seed", seed, "--cpu-map", cpu_map, *extra)
+
+
+def index_entries(art, cid):
+    path = os.path.join(art, "pilot", cid, "artifact_index.jsonl")
+    with open(path) as f:
+        return [json.loads(l) for l in f if l.strip()]
+
+
+@case("SUPPORT-CAMPAIGN-01")
+def campaign01(c):
+    art = c.tmp("art")
+    rc, out = campaign(c, art, "c1")
+    c.check(rc == 77, "first session (stub -> not_run) exit 77 (%d)" % rc)
+    rc, out = campaign(c, art, "c1", blocks="up-m1")
+    c.check(rc == 77, "consistent append with the same identity accepted (%d: %s)" % (rc, out[-200:]))
+    sessions = {e["session_id"] for e in index_entries(art, "c1")}
+    c.check(sessions == {"c1-r1-q-m8", "c1-r1-up-m1"}, "both sessions indexed (%s)" % sorted(sessions))
+    n_before = files_under(os.path.join(art, "pilot", "c1"))
+    rc, out = campaign(c, art, "c1", blocks="up-m8", seed="2")
+    c.check(rc == 2 and "identity changed: input_seed" in out, "changed input seed rejected")
+    rc, out = campaign(c, art, "c1", blocks="up-m8", cpu_map="0,1")
+    c.check(rc == 2 and "identity changed: cpu_map" in out, "changed CPU map rejected")
+    plan2 = write_lines(os.path.join(art, "main_copy.tsv"), order_lines(MAIN)[:-1])   # one row fewer
+    rc, out = campaign(c, art, "c1", "--plan", plan2, blocks="up-m8")
+    c.check(rc == 2 and "identity changed: plan_sha256" in out, "different main plan rejected")
+    cj = os.path.join(art, "pilot", "c1", "campaign.json")
+    with open(cj) as f:
+        data = json.load(f)
+    saved = dict(data)
+    data["binary_sha256"] = "0" * 64
+    with open(cj, "w") as f:
+        json.dump(data, f)
+    rc, out = campaign(c, art, "c1", blocks="up-m8")
+    c.check(rc == 2 and "identity changed: binary_sha256" in out, "campaign recorded with another binary rejected")
+    with open(cj, "w") as f:
+        json.dump(saved, f)
+    c.check(files_under(os.path.join(art, "pilot", "c1")) == n_before, "rejected invocations created no session files")
+    # E2a: recorded plan hash == the E2a TSV actually used.
+    e2a_sha = sha256_file(E2A)
+    rc, out = campaign(c, art, "e2", "--replicate-id", "b1", blocks="e2a")
+    c.check(rc == 77, "E2a session runs to the first stub (%d)" % rc)
+    with open(os.path.join(art, "pilot", "e2", "campaign.json")) as f:
+        cjson = json.load(f)
+    c.check(cjson["e2a_plan_sha256"] == e2a_sha and cjson["plan_sha256"] == sha256_file(MAIN),
+            "campaign.json records both plan hashes")
+    ents = index_entries(art, "e2")
+    c.check(ents and all(e["plan_sha256"] == e2a_sha for e in ents), "index: E2a session used the E2a TSV")
+    with open(os.path.join(art, "pilot", "e2", "manifests", "e2-b1-e2a.json")) as f:
+        man = json.load(f)
+    c.check(man["contracts"]["matrix_sha256"] == e2a_sha, "manifest matrix_sha256 == E2a TSV hash")
+    rc, out = campaign(c, art, "mix", blocks="q-m8,e2a")
+    ents = {e["session_id"]: e["plan_sha256"] for e in index_entries(art, "mix")}
+    c.check(ents.get("mix-r1-q-m8") == sha256_file(MAIN) and ents.get("mix-r1-e2a") == e2a_sha,
+            "mixed blocks: each session uses its own plan (%s)" % ents)
+
+
+# ------------------------------------------------------------------ F04 order
+def dry(c, art, plan, block, replicate, order=None):
+    args = ["--mode", "pilot", "--dry-run-plan"] + session_args(art, os.path.join(art, "dry"), plan, block,
+                                                                  "dry-" + replicate + "-" + block, replicate)
+    if order:
+        args += ["--order", order]
+    rc, out = bench(c, *args)
+    calls = [l.split("\t") for l in out.splitlines() if l.startswith("call\t")]
+    return rc, out, calls
+
+
+@case("SUPPORT-ORDER-01")
+def order01(c):
+    art = c.tmp("art")
+    order = write_order(c, art)
+    rc, out = py("make_order.py", "--check", order)
+    c.check(rc == 0 and "RESULT: OK" in out, "generated order passes make_order.py --check")
+    cells = [r["config_id"] for r in plan_rows(E2A)]
+    c.check(len(cells) == 18 and all(int(r["timed"]) == 3 for r in plan_rows(E2A)), "E2a plan: 18 cells, timed = 3")
+    for b in range(1, 7):
+        rep = "b%d" % b
+        rc, out, calls = dry(c, art, E2A, "e2a", rep, order)
+        c.check(rc == 0 and "calls\t54" in out and len(calls) == 54, "%s: exactly 54 calls (18 x 3), got %d" % (rep, len(calls)))
+        c.check(all(x[2] == "run_sequence_cell" for x in calls), "%s: every call is one run_sequence_cell" % rep)
+        per = {}
+        for x in calls:
+            per.setdefault(x[3], []).append(int(x[4]))
+        c.check(sorted(per) == sorted(cells) and all(sorted(v) == [0, 1, 2] for v in per.values()),
+                "%s: each cell exactly 3 sequences with sequence_index 0,1,2" % rep)
+        c.check([int(x[1]) for x in calls] == list(range(54)), "%s: execution_order = positions 0..53" % rep)
+    rc, out, calls = dry(c, art, E2A, "e2a", "b1")
+    c.check(rc == 0 and len(calls) == 54 and "order_source\tdefault_plan_order" in out,
+            "no --order (pilot): default order, 54 calls, labelled default_plan_order")
+    q = [r["config_id"] for r in plan_rows(MAIN) if r["process_block"] == "q-m8"]
+    rc, out, calls = dry(c, art, MAIN, "q-m8", "r3", order)
+    c.check(rc == 0 and sorted(x[3] for x in calls) == sorted(q) and all(x[2] == "run_config" for x in calls),
+            "main block q-m8: each configuration exactly once via run_config (%d calls)" % len(calls))
+    c.check(not os.path.exists(os.path.join(art, "dry")), "dry runs created no output directory")
+    # Real (non-dry) E2a pilot session: one not_run row per planned call.
+    out_dir = os.path.join(art, "pilot", "e2a-run")
+    rc, text = bench(c, "--mode", "pilot", "--order", order,
+                     *session_args(art, out_dir, E2A, "e2a", "o1-b1-e2a", "b1"))
+    c.check(rc == 77, "E2a pilot runs to the first stub (%d)" % rc)
+    rows = list(csv.DictReader(open(os.path.join(out_dir, "raw", "o1-b1-e2a.csv"), newline="")))
+    c.check(len(rows) == 54 and all(r["sample_kind"] == "sequence" and r["status"] == "not_run" for r in rows),
+            "raw: 54 not_run sequence rows (one per planned call, not 18 or 162; got %d)" % len(rows))
+    rc, vout = py("validate_raw.py", os.path.join(out_dir, "raw", "o1-b1-e2a.csv"))
+    c.check(rc == 0, "raw passes validate_raw.py (unique keys): %s" % vout[-200:])
+
+
+def bad_order_case(c, art, name, lines, rep, block, plan, expect):
+    path = write_lines(os.path.join(art, "order_%s.tsv" % name), lines)
+    out_dir = os.path.join(art, "pilot", name)
+    rc, text = bench(c, "--mode", "pilot", "--order", path, *session_args(art, out_dir, plan, block,
+                                                                         "%s-%s-%s" % (name, rep, block), rep))
+    c.check(rc == 2 and expect in text, "%s: cpulp_bench exit 2 with '%s' (got %d: %s)" % (name, expect, rc, text.strip()[-160:]))
+    c.check(not os.path.exists(out_dir), "%s: no session artifact created" % name)
+    prc, pout = py("make_order.py", "--check", path)
+    c.check(prc == 1, "%s: make_order.py --check rejects it too" % name)
+
+
+@case("SUPPORT-ORDER-02")
+def order02(c):
+    art = c.tmp("art")
+    order = write_order(c, art)
+    lines = order_lines(order)
+    hdr, body = lines[0], lines[1:]
+    e2a_b1 = [i for i, l in enumerate(body) if l.startswith("b1\te2a\t")]
+    q_r1 = [i for i, l in enumerate(body) if l.startswith("r1\tq-m8\t")]
+    # Positive control.
+    rc, out, calls = dry(c, art, E2A, "e2a", "b1", order)
+    c.check(rc == 0 and len(calls) == 54, "positive control: valid order accepted")
+    # duplicate (same position twice)
+    b = list(body)
+    b.insert(e2a_b1[0], body[e2a_b1[0]])
+    bad_order_case(c, art, "dup", [hdr] + b, "b1", "e2a", E2A, "duplicate position")
+    # one cell 4 times, another 2 times (positions intact)
+    b = list(body)
+    first = b[e2a_b1[0]].split("\t")
+    other = next(body[i].split("\t")[3] for i in e2a_b1 if body[i].split("\t")[3] != first[3])
+    b[e2a_b1[0]] = "\t".join(first[:3] + [other])
+    bad_order_case(c, art, "multiset", [hdr] + b, "b1", "e2a", E2A, "expected 3")
+    # missing entry (last position removed)
+    b = [l for i, l in enumerate(body) if i != e2a_b1[-1]]
+    bad_order_case(c, art, "missing", [hdr] + b, "b1", "e2a", E2A, "expected 3")
+    # gap in positions
+    b = list(body)
+    f = b[e2a_b1[5]].split("\t")
+    b[e2a_b1[5]] = "\t".join(f[:2] + ["999", f[3]])
+    bad_order_case(c, art, "gap", [hdr] + b, "b1", "e2a", E2A, "not contiguous")
+    # cross-block ID (an up-m1 configuration inside the q-m8 slice)
+    up = next(r["config_id"] for r in plan_rows(MAIN) if r["process_block"] == "up-m1")
+    b = list(body)
+    f = b[q_r1[0]].split("\t")
+    b[q_r1[0]] = "\t".join(f[:3] + [up])
+    bad_order_case(c, art, "crossblock", [hdr] + b, "r1", "q-m8", MAIN, "belongs to block up-m1")
+    # unknown ID
+    b = list(body)
+    f = b[q_r1[1]].split("\t")
+    b[q_r1[1]] = "\t".join(f[:3] + ["no-such-config"])
+    bad_order_case(c, art, "unknown", [hdr] + b, "r1", "q-m8", MAIN, "is not in the plan")
+    # header
+    bad_order_case(c, art, "header", ["rep\tblock\tpos\tid"] + body, "r1", "q-m8", MAIN, "unexpected header")
+    # formal without --order (C++ entry)
+    out_dir = os.path.join(art, "campaigns", "noorder")
+    rc, text = bench(c, "--mode", "formal", *session_args(art, out_dir, MAIN, "q-m8", "no-r1-q-m8", "r1"))
+    c.check(rc == 2 and "--order is required in formal mode" in text, "formal without --order: exit 2")
+    c.check(not os.path.exists(out_dir), "formal without --order: no artifact")
+    rc, out = py("run_campaign.py", "--mode", "formal", "--artifacts-root", art, "--campaign-id", "noorder",
+                 "--build-dir", c.build_dir, "--blocks", "q-m8")
+    c.check(rc == 2 and "order not provided" in out, "run_campaign.py formal without --order: rejected")
+    # Per-campaign order (M1-R2 L4, FIXTURE): a structurally valid order that is not the seed's output is rejected.
+    s = Synth(c.tmp("syn"), clean_source())
+    p, frozen = s.preflight_params()
+    c.check(s.preflight(p, frozen) == [], "FIXTURE PASS: order generated from its seed accepted")
+    ol = [l.split("\t") for l in order_lines(p["order"])]
+    i, j = next((i, j) for i in range(1, len(ol)) for j in range(i + 1, len(ol))
+                if ol[i][:2] == ol[j][:2] and ol[i][3] != ol[j][3])
+    ol[i][3], ol[j][3] = ol[j][3], ol[i][3]          # same slice, positions kept: still valid
+    write_lines(p["order"], ["\t".join(l) for l in ol])
+    fails = s.preflight(p, frozen)
+    c.check(any("is not make_order.py's output for seed 7" in f for f in fails), "order differing from its seed's output: rejected")
+    c.check(not any("not a complete block-balanced order" in f for f in fails), "(the swapped order is still structurally valid)")
+    p2 = dict(p, order=None)
+    c.check(any("order not provided" in f for f in s.preflight(p2, frozen)), "preflight without order: rejected")
+
+
+# ------------------------------------------------------------------ F05 on-disk test binaries
+@case("SUPPORT-GATEBIN-01")
+def gatebin01(c):
+    s = Synth(c.tmp("ok"), clean_source())
+    c.check(s.gate()["gate"] == "PASS", "positive control: FIXTURE group PASS")
+    exe = os.path.join(s.builds["dev-debug"][0], "bin", "tests", "fake_test")
+    with open(exe, "w") as f:
+        f.write("replaced after the test ran\n")
+    r = s.gate()
+    c.check(r["gate"] == "FAIL" and pc.has(r, "dev-debug: on-disk sha256 of bin/tests/fake_test"),
+            "test binary replaced after its run: FAIL")
+    s = Synth(c.tmp("missing"), clean_source())
+    os.remove(os.path.join(s.builds["release-portable"][0], "bin", "tests", "fake_test"))
+    r = s.gate()
+    c.check(r["gate"] == "FAIL" and pc.has(r, "missing on disk"), "test binary deleted: FAIL")
+
+
+# ------------------------------------------------------------------ F06 build_variant_id scope
+@case("SUPPORT-BVID-01")
+def bvid01(c):
+    bi = build_info(c)
+    vi = bi.get("variant_inputs", {})
+    link = vi.get("link", {})
+    for k in ("exe_linker_flags", "exe_linker_flags_build_type", "static_linker_flags", "driver_ld", "ld_version",
+              "cmake_linker", "cmake_ar", "cmake_ranlib", "cpulp_bench_target"):
+        c.check(k in link, "variant_inputs.link.%s recorded" % k)
+    tgt = link.get("cpulp_bench_target", {})
+    c.check("--whole-archive" in tgt.get("LINK_LIBRARIES", ""), "cpulp_bench target link libraries (whole-archive) recorded")
+    scope = bi.get("build_variant_id_scope", {})
+    c.check(scope.get("not_covered") and "binary_sha256" in scope.get("exact_identity", ""),
+            "build_info states what build_variant_id does not cover and names binary_sha256 as exact identity")
+    sys.path.insert(0, os.path.join(SRC, "scripts"))
+    import build_info as bimod
+    c.check(bimod.build_variant_id(vi) == bi["build_variant_id"], "build_variant_id recomputes from variant_inputs")
+    vi2 = json.loads(json.dumps(vi))
+    vi2["link"]["exe_linker_flags"] = (vi2["link"]["exe_linker_flags"] + " -Wl,--build-id=none").strip()
+    c.check(bimod.build_variant_id(vi2) != bi["build_variant_id"], "a different linker flag changes build_variant_id")
+
+
+# ------------------------------------------------------------------ N01 .gitignore vs source tree
+def unanchored_hits(patterns, relpaths):
+    """Patterns without an inner '/' match any path component (gitignore rule); returns
+    [(pattern, relpath)] where such a pattern matches a component of a source path."""
+    import fnmatch
+    hits = []
+    for pat in patterns:
+        pat = pat.strip()
+        if not pat or pat.startswith("#") or pat.startswith("!") or "/" in pat.rstrip("/"):
+            continue
+        name = pat.rstrip("/")
+        for rel in relpaths:
+            parts = rel.split("/")
+            comps = parts[:-1] if pat.endswith("/") else parts
+            if any(fnmatch.fnmatchcase(comp, name) for comp in comps):
+                hits.append((pat, rel))
+                break
+    return hits
+
+
+@case("SUPPORT-GITIGNORE-01")
+def gitignore01(c):
+    import check_source_clean
+    files, _ = check_source_clean.source_files(SRC, use_git=False)
+    with open(os.path.join(SRC, ".gitignore")) as f:
+        patterns = f.read().splitlines()
+    c.check(len(files) > 100, "source files enumerated (%d)" % len(files))
+    hits = unanchored_hits(patterns, files)
+    c.check(hits == [], "no unanchored .gitignore pattern matches a source path (hits: %s)" % hits[:3])
+    c.check(unanchored_hits(["core", "core.*"], ["src/core/matrix.cpp"]) == [("core", "src/core/matrix.cpp")],
+            "negative control: the M1 pattern 'core' is detected on src/core/matrix.cpp")
+    c.check(unanchored_hits(["/core", "/core.[0-9]*", "*.pyc"], ["src/core/matrix.cpp"]) == [],
+            "positive control: anchored patterns do not match src/core/")
+
+
+if __name__ == "__main__":
+    pc.SELF_REL = "tests/support/infra_cases.py"
+    sys.exit(pc.main())

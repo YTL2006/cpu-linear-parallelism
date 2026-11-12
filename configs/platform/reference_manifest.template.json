@@ -1,0 +1,12 @@
+{
+  "schema_version": "platform_v1",
+  "frozen": false,
+  "platform_id": null,
+  "cpu_model": null, "isa_flags": [], "sockets": null, "cores": null, "threads_per_core": null, "numa_nodes": null,
+  "kernel": null, "os": null, "wsl": null, "wsl_distro": "not_applicable",
+  "slurm": { "job_id": "not_applicable", "node": "not_applicable" },
+  "allowed_cpus": null, "allowed_mems": null,
+  "cpu_map": [], "cpu_map_id": null,
+  "compiler": null, "cmake": null, "python": null,
+  "unknowns": [ { "field": "everything", "reason": "template: reference platform not selected (DF-01..03)" } ]
+}

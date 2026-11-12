@@ -1,0 +1,5 @@
+id	executable	case_selector	label	required_variants	waivable	owner
+E0-U-FIX-01	tests/support/py_cases.py	E0-U-FIX-01	config	dev-debug	no	A
+E0-U-FIX-02	tests/support/py_cases.py	E0-U-FIX-02	config	dev-debug	no	A
+E0-S-TSAN-01	tests/support/py_cases.py	E0-S-TSAN-01	tsan	dev-tsan	tsan_only	C
+E0-U-FIX-03	tests/support/py_cases.py	E0-U-FIX-03	config	dev-debug	no	A

@@ -1,0 +1,23 @@
+{
+  "matrix_version": "matrix_v1",
+  "families": { "q": [2048, 2048], "up": [2048, 8192], "down": [8192, 2048] },
+  "M": [1, 8, 128],
+  "dtypes": ["fp32", "w8a8"],
+  "rules": { "m1_partitions": ["N"], "direct": { "P": [1], "partition": "none" } },
+  "experiments": {
+    "E1": { "families": ["q", "up", "down"], "scope": "op",
+            "executors": { "direct": [1], "pool": [2, 4, 8] }, "partitions": ["M", "N"] },
+    "E2": { "families": ["q"], "scope": "op",
+            "executors": { "spawn": [2, 4, 8] }, "partitions": ["M", "N"],
+            "paired_with": "E1 q-like direct/pool in the same process block" },
+    "E3": { "families": ["q"], "scope": "cp",
+            "executors": { "direct": [1], "pool": [4, 8] }, "partitions": ["M", "N"],
+            "operator_counterparts": "E1" },
+    "E2a": { "families": ["q"], "M": [1], "scope": "seq", "R": [1, 16, 256],
+             "cells": [ ["direct", 1, "none"], ["spawn", 4, "N"], ["pool", 4, "N"] ] }
+  },
+  "expected_counts": { "E1": 108, "E2_new": 30, "E3_new": 26, "main_total": 164,
+                       "operator": 138, "compute": 26, "E2a_cells": 18 },
+  "protocol": { "warmups": 5, "timed_min": 10, "sessions": 6, "min_days": 3,
+                "e2a_blocks": 6, "e2a_sequences_per_cell_min": 3 }
+}

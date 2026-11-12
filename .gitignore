@@ -1,0 +1,25 @@
+# builds
+/build/
+/build-*/
+/out/
+CMakeUserPresets.json
+compile_commands.json
+
+# python
+__pycache__/
+*.pyc
+/.venv/
+
+# results that never enter Git
+/results/scratch/
+/results/pilot/*/raw/
+*.tmp
+
+# tooling
+.vscode/
+.idea/
+*.swp
+# core dumps at the repository root only (an unanchored `core` would ignore src/core/; M1-R1 N01)
+/core
+/core.[0-9]*
+perf.data*

@@ -1,0 +1,72 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CPULP_PRESET_NAME": "${presetName}",
+        "CPULP_ARTIFACTS_ROOT": "$env{CPULP_ARTIFACTS_ROOT}",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "dev-debug", "inherits": "base",
+      "displayName": "Debug, portable ISA, fault injection (daily development and E0)",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "CPULP_ISA": "portable", "CPULP_SANITIZER": "none",
+                          "CPULP_ENABLE_TRACE": "OFF", "CPULP_FAULT_INJECTION": "ON" }
+    },
+    {
+      "name": "dev-asan", "inherits": "base",
+      "displayName": "Debug (O1) with ASan + UBSan, fault injection",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "CPULP_ISA": "portable", "CPULP_SANITIZER": "asan",
+                          "CPULP_ENABLE_TRACE": "OFF", "CPULP_FAULT_INJECTION": "ON" }
+    },
+    {
+      "name": "dev-tsan", "inherits": "base",
+      "displayName": "Debug (O1) with TSan, fault injection",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "CPULP_ISA": "portable", "CPULP_SANITIZER": "tsan",
+                          "CPULP_ENABLE_TRACE": "OFF", "CPULP_FAULT_INJECTION": "ON" }
+    },
+    {
+      "name": "trace", "inherits": "base",
+      "displayName": "Release (O2) with scope tracing (E0-I-SCOPE-01..04 only)",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CPULP_ISA": "portable", "CPULP_SANITIZER": "none",
+                          "CPULP_ENABLE_TRACE": "ON", "CPULP_FAULT_INJECTION": "OFF" }
+    },
+    {
+      "name": "release-portable", "inherits": "base",
+      "displayName": "Release, portable ISA (release correctness)",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CPULP_ISA": "portable", "CPULP_SANITIZER": "none",
+                          "CPULP_ENABLE_TRACE": "OFF", "CPULP_FAULT_INJECTION": "OFF" }
+    },
+    {
+      "name": "release-avx2", "inherits": "base",
+      "displayName": "Release, -mavx2 (formal candidate; only after AVX2 is confirmed on the reference platform)",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CPULP_ISA": "avx2", "CPULP_SANITIZER": "none",
+                          "CPULP_ENABLE_TRACE": "OFF", "CPULP_FAULT_INJECTION": "OFF" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "dev-debug", "configurePreset": "dev-debug" },
+    { "name": "dev-asan", "configurePreset": "dev-asan" },
+    { "name": "dev-tsan", "configurePreset": "dev-tsan" },
+    { "name": "trace", "configurePreset": "trace" },
+    { "name": "release-portable", "configurePreset": "release-portable" },
+    { "name": "release-avx2", "configurePreset": "release-avx2" }
+  ],
+  "testPresets": [
+    { "name": "test-base", "hidden": true,
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" } },
+    { "name": "dev-debug", "inherits": "test-base", "configurePreset": "dev-debug" },
+    { "name": "dev-asan", "inherits": "test-base", "configurePreset": "dev-asan" },
+    { "name": "dev-tsan", "inherits": "test-base", "configurePreset": "dev-tsan" },
+    { "name": "trace", "inherits": "test-base", "configurePreset": "trace" },
+    { "name": "release-portable", "inherits": "test-base", "configurePreset": "release-portable" },
+    { "name": "release-avx2", "inherits": "test-base", "configurePreset": "release-avx2" }
+  ]
+}
