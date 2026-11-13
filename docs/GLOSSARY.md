@@ -22,7 +22,7 @@
 | Persistent Pool（Thread Pool） | setup 時建立 workers，之後以 mutex＋condition variable blocking wait 等工作 | 同上 |
 | `CallerPlacement` | 保存 caller 原 CPU mask、把 caller pin 到 `cpu[0]`、結束時恢復 | `include/cpulp/affinity.hpp` |
 | CPU map | `cpu[0]` 給 caller、`cpu[r]` 給 worker r 的 CPU 編號清單（例：`0,2,4,6`） | 同上 |
-| owner thread | 契約用語：取得 `CallerPlacement` 並建立 Executor 的那個 thread；只有它能呼叫 `run`／`stop`（技術語意，非人員角色） | API.md C4.2 |
+| owner thread | 契約用語：取得 `CallerPlacement`、並成功呼叫 `start(placement)` 的那個 thread；executor 在 `start()` 成功時記錄它，之後只有它能呼叫 `run`／`stop`（技術語意，非人員角色；`start()` 之前的行為見 API.md C4.2） | API.md C4.2 |
 | Operator | `linear_fp32`／`linear_w8a8`：清零、（量化）、`run`、（反量化）串成一次完整呼叫 | `include/cpulp/linear_operator.hpp` |
 | W8A8 | Weight 8-bit、Activation 8-bit：symmetric per-tensor INT8 量化，INT32 累加，輸出 FP32 | NUMERICAL.md §3 |
 | Prepared weights | 事先量化好的 `wq` 與 `scale_w`（setup，不在 operator timer 內） | `linear_operator.hpp` |

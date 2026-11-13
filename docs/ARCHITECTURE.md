@@ -80,8 +80,8 @@ struct ComputeJob { RegionFn fn; const void* ctx; const PartitionPlan* plan; Job
 
 ### 3.2 一次 Executor 呼叫的生命週期
 
-所有操作必須由同一個 thread 執行：也就是取得 `CallerPlacement`、建立並啟動 Executor 的那個 thread（契約稱 owner thread）。
-其他 thread 呼叫 `run()`／`stop()` 會得到 `kWrongThread`。
+所有操作必須由同一個 thread 執行：也就是取得 `CallerPlacement`、並成功 `start()` Executor 的那個 thread（契約稱 owner thread；executor 在 `start()` 成功時記錄它）。
+`start()` 成功之後，其他 thread 呼叫 `run()`／`stop()` 會得到 `kWrongThread`（`start()` 之前與失敗後的行為見 contracts/API.md C4.2）。
 
 ```
 placement.acquire(map, P)     保存 caller 原 CPU mask → 驗證 CPU map → caller pin 到 map.cpu[0]

@@ -56,6 +56,10 @@ class Executor {
   // and map only. Pool: create capacity-1 workers, each pins itself to map.cpu[r] and reads
   // back (legality judged against the placement's saved original mask); returns only after
   // all are ready. Failure: wake and join created workers, return error, object -> Stopped.
+  // Owner binding (02 C4.2): success records placement.owner_thread() as the owner thread;
+  // a failed start records none. Without an owner, run() returns kExecutorNotStarted (Created)
+  // or kExecutorStopped (failed start), and stop() is a successful no-op that keeps the state.
+  // With an owner, a non-owner caller always gets kWrongThread first.
   virtual Status start(const CallerPlacement& placement) noexcept = 0;
 
   // Synchronous: caller runs regions[0], worker r runs regions[r] (1 <= r < active_p);

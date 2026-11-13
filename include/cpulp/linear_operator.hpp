@@ -31,6 +31,10 @@ struct OperatorCallInfo {
 };
 
 // ---- operator_preallocated_v1 body (the benchmark wraps the timer around it) ----
+// Errors (02 C5): metadata errors the operator checks itself (shape, plan, aliasing, executor
+// capacity) leave y and the workspace unchanged. Any error returned by executor.run() (incl. not
+// started, stopped, wrong thread, busy) leaves FP32 y / the W8A8 workspace invalid, because
+// zeroing already ran. W8A8 dequantize may return kNonFiniteOutput (03 §3.5).
 // FP32: zero_logical(y) -> run(make_fp32_job)
 Status linear_fp32(const ConstF32View& x, const ConstF32View& w, const F32View& y,
                    const PartitionPlan& plan, Executor& executor,

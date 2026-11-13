@@ -30,6 +30,13 @@
 契約內文保留設計階段的寫法：以 `02`、`05` 之類的編號互相引用（對照表見 [GLOSSARY.md §4](GLOSSARY.md)），
 並以「Owner：B」標示模組的主要實作者。契約內容以這四份文件為準，修改需走 CCR。
 
+**規則互相衝突時，依下列順序判斷：**
+
+1. [decisions/M1_CONTRACT_ERRATA.md](decisions/M1_CONTRACT_ERRATA.md) 中標為 ACCEPTED 的項目（目前是 C1–C3 與 R2-E1～R2-E4，都是 Starter-development 規則），優先於契約與 process 文件中衝突的舊文字。契約裡受影響的句子後面已加「〔目前規則〕」註記。
+2. 其他情況以四份契約的目前文字為準。
+3. errata 中標為 PROPOSED 的項目，以及契約中標「〔提議，待組長核准〕」的段落，在組長核准前**不算**凍結的契約。目前沒有這類項目；之後若出現，會列在 [decisions/README.md](decisions/README.md)「待確認」。
+4. `decisions/` 中的歷史紀錄（例如 `TRANSCRIPTION_SHA256.tsv` 的雜湊、`ARCHITECTURE_DECISIONS.md`）描述當時的狀態，不代表目前規則。
+
 ## 我要協作與交付
 
 - [../CONTRIBUTING.md](../CONTRIBUTING.md)：分工、分支、審查、測試與整合方式、CCR。

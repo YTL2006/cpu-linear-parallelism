@@ -114,7 +114,7 @@ flowchart TB
 | 項目 | Exit criteria |
 |---|---|
 | 必須完成 | WP-B1、WP-B2、WP-B3、WP-A4、WP-C1、WP-C2a（executor 基底＋Direct）、WP-A3 的 `linear_fp32` |
-| 測試 | E0-U-MAT、E0-U-PLAN、E0-U-F32、E0-U-AFF、E0-I-OPF32（Direct，含 OPF32-06）、E0-I-SCOPE-01（FP32）在 `dev-debug` 與 `dev-asan` PASS |
+| 測試 | E0-U-MAT、E0-U-PLAN、E0-U-F32、E0-U-AFF、E0-I-OPF32（Direct，含 OPF32-06）在 `dev-debug` 與 `dev-asan` PASS（E0-U-MAT-10 的注入部分依 `06` WP-B1 屬整合驗收）；E0-I-SCOPE-01 的 FP32 部分在 `trace` build 通過（只算元件檢查；W8A8 部分完成後整個 ID 才 PASS，`06` §1 第 7 條） |
 | Runner | `cpulp_bench --mode=pilot` 能對一個 q-like M=8 FP32 Direct 配置輸出 raw CSV 與 manifest，且 `validate_raw.py` 通過（**pilot 資料只用於檢查工具，不分析**） |
 | 平行進行 | WP-A1、WP-B4、WP-C3 Pool（優先）與 WP-C2b Spawn 已開始，並至少有第一批測試 PASS |
 

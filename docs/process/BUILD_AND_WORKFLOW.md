@@ -88,7 +88,7 @@
 | `release-portable` | Release | portable | — | OFF | OFF | release correctness；在不支援 AVX2 的開發機上也能驗證 |
 | `release-avx2` | Release | avx2 | — | OFF | OFF | **正式候選**；只在 reference platform 確認支援 AVX2 後使用 |
 
-Build 目錄為 `build/<preset>/`。〔R1.1, N08〕`CMakePresets.json` 對上表每一個 configure preset，都定義**同名**的 `buildPresets` 與 `testPresets`（testPreset 設定 `output.outputOnFailure`、`execution.noTestsAction: error`，並以環境變數 `CPULP_E0_RESULTS_DIR` 指向 `build/<preset>/e0_cases/`），所以 `cmake --build --preset <p>` 與 `ctest --preset <p>` 都可直接執行。沒有 presets 支援的環境（例如 HPC 上較舊的 CMake）可以用 `cmake -S . -B build/x -DCMAKE_BUILD_TYPE=Release -DCPULP_ISA=avx2 ...` 得到相同設定；`build_info.json` 會記錄實際旗標，兩種方式產生的 binary 以 hash 區分。
+Build 目錄為 `build/<preset>/`。〔R1.1, N08〕`CMakePresets.json` 對上表每一個 configure preset，都定義**同名**的 `buildPresets` 與 `testPresets`（testPreset 設定 `output.outputOnFailure`、`execution.noTestsAction: error`，並以環境變數 `CPULP_E0_RESULTS_DIR` 指向 `build/<preset>/e0_cases/`；〔目前規則〕實際指向 checkout 外的 `$CPULP_ARTIFACTS_ROOT/e0-cases/<preset>/`，由 `tests/CMakeLists.txt` 以 test 的 `ENVIRONMENT` 屬性傳入，不經 testPresets，errata C1），所以 `cmake --build --preset <p>` 與 `ctest --preset <p>` 都可直接執行。沒有 presets 支援的環境（例如 HPC 上較舊的 CMake）可以用 `cmake -S . -B build/x -DCMAKE_BUILD_TYPE=Release -DCPULP_ISA=avx2 ...` 得到相同設定；`build_info.json` 會記錄實際旗標，兩種方式產生的 binary 以 hash 區分。
 
 ## 4. 相依套件政策
 
@@ -116,7 +116,7 @@ r0 只用一個 `build_id = <git short SHA>`，無法區分「同一份 source �
 
 1. 同一個 `source_rev` 會產生多個 variants：`dev-debug`、`dev-asan`、`dev-tsan`、`trace`、`release-portable`、`release-avx2`。它們的 E0 結果合併成一個 **E0 evidence group**（`05` §7.2）。 〔R1.1〕Evidence group 的一致性**不只比對 `source_rev` 欄位**：每個 variant 的 `build_info.json` 中的 `source_tree_sha256` 必須完全相同，且等於 `e0_gate.py` 執行當下重新計算的值（§5 第 7–8 條）。
 2. Group 中必須指定一個 **formal candidate**：某個 `release-*` variant 的 `cpulp_bench`，記錄其 `build_variant_id`、`binary_sha256` 與執行 E0-I-REL-01／02 的 `platform_id`。
-3. **正式 gate 綁定 formal candidate 的 `binary_sha256`**。runner 啟動時自行計算 SHA-256；不相等就拒絕 formal（`04` §1.1）。重新 build（即使 source 相同）只要 binary 不同，就要重新執行 release variant 的 E0 與 E0-I-REL-01／02。
+3. **正式 gate 綁定 formal candidate 的 `binary_sha256`**。runner 啟動時自行計算 SHA-256；不相等就拒絕 formal（`04` §1.1）。重新 build（即使 source 相同）只要 binary 不同，就要重新執行 release variant 的 E0 與 E0-I-REL-01／02。〔目前規則〕比對與 formal 授權由 `run_campaign.py` 執行；runner 不跑 preflight，但仍自行計算並記錄 SHA-256，`import_results.py` 匯入時核對（errata R2-E1）。
 4. Dirty tree 允許產生 `dirty = true` 的 identity 供開發使用，但 formal 一律拒絕。
 5. 不在 Git checkout 中時，`source_rev` 改為 `nogit-<source_tree_sha256 前 12 碼>`，只能用於 e0／pilot，不能 formal。
 6. 〔R1.1, N02〕**輸出永遠不寫進 source checkout**：`cpulp_bench`、`run_campaign.py`、`e0_gate.py` 的所有輸出（E0 report、raw CSV、manifest、placement、logs）都寫到 repo **之外**的 artifacts root（§5.2）。因此第 2 次及之後的 fresh-process session 不會因為前一次的輸出而讓 tree 變 dirty。
@@ -126,6 +126,7 @@ r0 只用一個 `build_id = <git short SHA>`，無法區分「同一份 source �
    - `git ls-files --others --ignored --exclude-standard -- include src tests cmake configs scripts` 必須為空：source 目錄中不得有被 `.gitignore` 忽略的檔案。這一條防止「用 ignore 規則藏住 source 變動」，也防止 CMake 的 `GLOB` 把未追蹤的測試檔編進 binary；
    - 重新計算的 `source_tree_sha256` 必須等於 candidate 的 `build_info.json`。
    任一不符 → formal 拒絕執行；不提供「忽略 dirty」的旗標。
+   〔目前規則〕時機 (c) 的完整檢查每次 `run_campaign.py` 執行時做一次；之後每個 session 前只確認 bench、plan、order 的 SHA-256 沒變，且 `git status --porcelain` 為空（errata R2-E2）。
 
 ### 5.2 Artifacts root 與 CLI 路徑〔R1.1, N02〕
 
@@ -178,7 +179,7 @@ Artifacts root 的結構：
 - Git 資訊只用**唯讀**指令（`git rev-parse`、`git status --porcelain`、`git ls-files`）。
 - `source_tree_sha256`：對 `include/ src/ tests/ cmake/ configs/ scripts/` 與頂層 CMake 檔案，依路徑排序後計算內容 hash。
 - 〔R1.1, N05〕`binaries` 必須在**所有 link 完成之後**才計算：`build_info` 是一個 `add_custom_target(build_info ALL ...)`，並以 `add_dependencies(build_info cpulp_bench <每個測試執行檔>)` 宣告依賴，所以 CMake 保證它在這些執行檔 link 完成後才執行；它不寫回任何會被 link 的檔案，避免 build 循環。WP-0 驗收時必須在 **clean build** 與**只修改一個 `.cpp` 後的 incremental build** 兩種情況下，確認 `binaries` 的 SHA-256 等於對最終執行檔直接執行 `sha256sum` 的結果（E0-U-SHA-01）。
-- 〔R1.1, N03〕`stub_count`：由 `scripts/check_stubs.py` 產生，等於 `source_stub_count`（該 variant 的 `compile_commands.json` 所列 translation units 中 `CPULP_STUB(` 與 `CPULP_STATUS_STUB(` 的出現次數）與 `binary_stub_markers`（`cpulp_bench` 中 `CPULP_STUB_MARKER:` 字串的數量）之中**較大者**；兩個數字也分別記錄。formal candidate 兩者都必須為 0（`04` §1.1）。這個數字**與測試有沒有呼叫到 stub 無關**。
+- 〔R1.1, N03〕`stub_count`：由 `scripts/check_stubs.py` 產生，等於 `source_stub_count`（該 variant 的 `compile_commands.json` 所列 translation units 中 `CPULP_STUB(` 與 `CPULP_STATUS_STUB(` 的出現次數；〔目前規則〕只計 `cpulp_bench` link closure 的 translation units 與相關 headers，不含測試程式，errata C2）與 `binary_stub_markers`（`cpulp_bench` 中 `CPULP_STUB_MARKER:` 字串的數量）之中**較大者**；兩個數字也分別記錄。formal candidate 兩者都必須為 0（`04` §1.1）。這個數字**與測試有沒有呼叫到 stub 無關**。
 - **正式 campaign 期間不重新 build**（P §4.1、§4.5）。
 
 ### 5.1 Skeleton stub 的標記規則〔R1, F05〕

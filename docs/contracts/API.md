@@ -46,7 +46,7 @@ enum class ErrorCode : std::uint16_t {
   kAliasing,               // 輸出與輸入或 workspace 記憶體重疊
   kInvalidPlan,            // plan 不完整、重疊、空 region、active_p > capacity
   kNonFiniteInput,         // NaN / ±Inf 輸入
-  kNonFiniteOutput,        // 驗證時發現 NaN / ±Inf 輸出
+  kNonFiniteOutput,        // NaN / ±Inf 輸出：validation 發現，或 W8A8 dequantize 回報（03 §3.5）
   kInvalidScale,           // scale 下溢為 0、非 finite、scale 乘積下溢或溢位
   kRangeViolation,         // K 超過 INT32 上界；INT8 值為 -128
   kAllocationFailed,
@@ -190,7 +190,11 @@ class Matrix {
 }  // namespace cpulp
 ```
 
-**Template 實作位置**：除 `as_const` 外，header 只放宣告；所有 template（`validate_view`、`view_byte_range`、`zero_logical`、`Matrix<T>` 成員）在 `src/core/matrix.cpp` 對 `float`、`std::int8_t`、`std::int32_t` 及其 `const` 版本**明確實例化**（explicit instantiation）。這樣 B 實作時不必修改由組長守門的 header。
+**Template 實作位置**：除 `as_const` 外，header 只放宣告；所有 template 都在 `src/core/matrix.cpp` **明確實例化**（explicit instantiation）。這樣 B 實作時不必修改由組長守門的 header。實例化的範圍依「是否寫入元素」區分：
+
+- 唯讀的 `validate_view`、`view_byte_range`：`float`、`std::int8_t`、`std::int32_t` 及其 `const` 版本（const view 也需要驗證與計算範圍）。
+- 會寫入元素的 `zero_logical`，以及擁有記憶體的 `Matrix<T>`：只有非 const 的 `float`、`std::int8_t`、`std::int32_t`。
+- **沒有** `Matrix<const T>`。唯讀存取一律經由 `Matrix<T>::view() const` 取得 `MatrixView<const T>`。
 
 | 項目 | 說明 |
 |---|---|
@@ -204,7 +208,7 @@ class Matrix {
 | Global stride | 子區域由 `Region` 表達，**從不**建立「ld = tile 寬度」的 view |
 | Contiguous vs padded | contiguous：`ld == cols`（正式量測固定使用）；padded：`ld > cols`（只在 E0 測試，padding 填 sentinel 檢查未被讀寫） |
 | Synchronization | 無；多 thread 同時讀同一 view 安全，寫入範圍由 plan 保證 disjoint |
-| Errors | `kInvalidShape`、`kInvalidStride`、`kSizeOverflow`、`kInsufficientCapacity`、`kAliasing`、`kAllocationFailed`、`kInvalidArgument`（allocate 到非空物件）、`kNonFiniteInput`（`validate_finite`） |
+| Errors | `kInvalidShape`、`kInvalidStride`、`kSizeOverflow`、`kInsufficientCapacity`、`kAliasing`、`kAllocationFailed`、`kInvalidArgument`（allocate 到非空物件）、`kNonFiniteInput`（`validate_finite`）。〔釐清〕`kSizeOverflow` 有兩個不同的條件：`required_extent` 檢查 `(rows-1)*ld + cols`；`Matrix::allocate` 檢查容量 `rows*ld` 與位元組數 `rows*ld*sizeof(T)`。前者不溢位時後者仍可能溢位，例如 64-bit `size_t` 下 rows=2、cols=1、ld=2^63（E0-U-MAT-04） |
 | E0 | E0-U-MAT-01～10 |
 | Dependency | `status.hpp` |
 
@@ -303,10 +307,25 @@ ComputeJob make_fp32_job(const Fp32RegionArgs* args, const PartitionPlan* plan) 
 ComputeJob make_i8_job(const I8RegionArgs* args, const PartitionPlan* plan) noexcept;
 ComputeJob make_empty_job(const PartitionPlan* plan) noexcept;
 
-// fn、plan 非空；plan 通過 validate_plan；kind 與 ctx 一致（empty 時 ctx 可為 nullptr）
+// 只檢查可觀測的欄位：fn、plan 非空；*plan 通過 validate_plan；kind 是宣告的 JobKind 值；
+// kFp32／kI8／kTestProbe 的 ctx 非空（kEmpty 的 ctx 可為 nullptr）。ctx 實際指向的型別與存活期間
+// 無法在執行期驗證，屬於 factory 與呼叫端的前提（見下表）。
 Status validate_job(const ComputeJob& job) noexcept;
 }  // namespace cpulp
 ```
+
+**`validate_job` 的檢查範圍**〔釐清〕：`ctx` 是型別抹除的 `const void*`，執行期看不到它指向什麼型別。本契約不為了「驗證」而加入 tag、magic number 或 `std::variant`，也不 reinterpret `ctx` 去猜它的型別。
+
+| 項目 | 處理 | 失敗時 |
+|---|---|---|
+| `fn == nullptr`、`plan == nullptr` | 檢查 | `kInvalidArgument` |
+| `validate_plan(*plan)` 失敗 | 檢查 | `kInvalidPlan` |
+| `kind` 不是宣告的 `JobKind` 值 | 檢查 | `kInvalidArgument` |
+| `kind` 為 `kFp32`、`kI8` 或 `kTestProbe`，但 `ctx == nullptr` | 檢查 | `kInvalidArgument` |
+| `fn` 是否為該 kind 的 factory trampoline | 可以檢查，但不強制；不得因此讓 `src/core` 依賴 kernels 或 runtime library；`kTestProbe` 的 `fn` 由測試提供，不比對 | `kInvalidArgument` |
+| `ctx` 實際指向的型別、物件是否仍存活 | **不檢查**（無法檢查） | 呼叫端前提：job 只能由對應的 factory（或 ProbeJob）建立；args 與 plan 活到 `run()` 返回 |
+
+實作位置：`src/core/compute_job.cpp`（A，見 `06` §4「Starter 補完」）。
 
 ### C3.2 `kernel_fp32.hpp`（Owner：B）
 
@@ -338,7 +357,7 @@ void i8_region_accumulate(const ConstI8View& xq, const ConstI8View& wq,
 |---|---|
 | Why | 「共用 arithmetic」靠同一個函式指標實現；kernel 不知道自己被哪種 executor 呼叫 |
 | Inputs / Outputs | 借用的三個 view 與一個 region；只寫 region 範圍內的輸出元素 |
-| Preconditions | 由**呼叫鏈上游**保證，kernel 不檢查（debug build 以 `assert` 檢查）：views 通過 `validate_gemm_*`；region 屬於已驗證的 plan；**region 內的輸出已清零**（若要得到 `XW`）；INT8 路徑另需 `K <= 133144` 且輸入不含 -128 |
+| Preconditions | 由**呼叫鏈上游**保證，kernel 不檢查（debug build 以 `assert` 檢查）：views 通過 `validate_gemm_*`；region 屬於已驗證的 plan；**region 內的輸出已清零**（若要得到 `XW`）；INT8 路徑另需 `K <= 133144` 且輸入不含 -128。〔釐清〕INT8 的 acc 起始值若非零，另需每個 element 滿足 `|acc0| + K*127*127 <= INT32_MAX`（以 int64 計算，`03` §3.4），確保每個前綴都不溢位；kernel 不在熱路徑逐元素檢查 |
 | Postconditions | 累加語意：輸出 = 原值 + region 內的乘積和。正確結果需要上游先清零 |
 | 輸出初始化責任 | **不屬於 kernel**。Operator scope 由 wrapper 清零；compute scope 由 benchmark 在計時外清零（`04` §2） |
 | Shared backend | 三種 executor 只能經由 `make_fp32_job` / `make_i8_job` 取得 job；禁止在 executor 內另寫運算迴圈 |
@@ -463,6 +482,7 @@ class Executor {
   // Pool：建立 capacity-1 個 workers；worker r 自行 pin 到 map.cpu[r] 並回讀（以 placement 保存的
   // 原 mask 判斷合法性，不依賴繼承的單 CPU mask），全部 ready 後才返回（不 lazy create）。
   // 失敗：喚醒並 join 已建 workers 後返回錯誤，物件進入 Stopped；caller 的 mask 不受影響。
+  // 成功時把 placement.owner_thread()（即呼叫者）記錄為 executor 的 owner thread；失敗時不記錄（見前置檢查表）。
   virtual Status start(const CallerPlacement& placement) noexcept = 0;
 
   // 同步執行：caller 執行 regions[0]，worker r 執行 regions[r]（1 <= r < active_p）；
@@ -518,6 +538,8 @@ Created ──start(placement) 成功──► Ready ──run()* ──► Read
 在 Ready 狀態被解構 ──► fail_stop()（〔R1.1〕不嘗試隱性 cleanup）
 ```
 
+〔釐清〕狀態機沒有 Stopped → Ready 的轉移：已 `stop()` 或 `start()` 失敗的物件不再重新啟動，需要再次執行時建立新的 executor（E0-S-SHUT-01 依此定義）。
+
 **三種 executor 的語意**
 
 | 項目 | Direct | Spawn/Join | Persistent Pool |
@@ -546,12 +568,18 @@ Created ──start(placement) 成功──► Ready ──run()* ──► Read
 
 | 順序 | 條件 | 回傳 | 輸出是否被修改 |
 |---|---|---|---|
-| 1 | 呼叫者不是 owner thread（`pthread_equal` 比對 `start()` 記錄的 owner） | `kWrongThread` | 否 |
-| 2 | 尚未 `start()`；已 `stop()` | `kExecutorNotStarted`；`kExecutorStopped` | 否 |
+| 1 | 已記錄 owner（`start()` 曾經成功），且呼叫者不是 owner thread（`pthread_equal` 比對） | `kWrongThread` | 否 |
+| 2 | 從未成功 `start()`（Created）；`start()` 失敗後或已 `stop()`（Stopped） | `kExecutorNotStarted`；`kExecutorStopped` | 否 |
 | 3 | 同一 owner thread 重入（例如在 `regions[0]` 執行中再次呼叫 `run`） | `kBusy` | 否（外層呼叫照常完成） |
 | 4 | `validate_job` 失敗；`plan.active_p > capacity`；Direct 收到 `active_p != 1` | `kInvalidArgument`／`kInvalidPlan` | 否 |
 
-說明：因為只有 owner thread 能通過第 1 步，`kBusy` 只會由重入造成；另一個 thread 在任何時候呼叫都得到 `kWrongThread`，不論 executor 當時是否忙碌。owner thread ID 在 `start()` 時寫入、之後不變，所以第 1 步的比對是無競爭的唯讀操作。`stop()` 與 `start()` 也適用第 1 步。
+說明〔owner 綁定規則；釐清〕：
+
+- **何時記錄 owner**：`start(placement)` **成功**時記錄，值等於 `placement.owner_thread()`，之後不變。所以第 1 步的比對是無競爭的唯讀操作。
+- **還沒有 owner 時**：從未成功 `start()` 的 executor 沒有 owner，任何 thread 呼叫 `run()` 都得到 `kExecutorNotStarted`。`start()` 失敗後物件為 Stopped，同樣沒有 owner，`run()` 得到 `kExecutorStopped`。
+- **有 owner 之後**：第 1 步優先。另一個 thread 在任何時候呼叫都得到 `kWrongThread`，不論 executor 是否忙碌、是否已 `stop()`。因此 `kBusy` 只會由 owner 重入造成。
+- **`stop()`**：套用同一規則。有 owner 時，非 owner 呼叫 → `kWrongThread`。沒有 owner 時（Created，或 `start()` 失敗後），`stop()` 是成功的 no-op，不改變狀態。
+- **`start()` 自己的檢查**：呼叫者必須是 `placement.owner_thread()`，否則 `kWrongThread`。
 
 | 項目 | 說明 |
 |---|---|
@@ -565,7 +593,7 @@ Created ──start(placement) 成功──► Ready ──run()* ──► Read
 | Affinity | caller 由 `CallerPlacement` 固定於 `cpu[0]`；worker `r` 固定於 `cpu[r]`，不依賴繼承的 mask；Pool 的 worker pinning 屬 setup，Spawn 的屬 per-call（P §4.2） |
 | 失敗傳遞 | 所有 pthread 與 affinity 回傳值都要檢查。Spawn 第 k 次建立或任一 pin 失敗：設 abort、喚醒所有已建 threads、join 全部，返回錯誤；caller 不做 region 0；executor 仍為 Ready。Pool `start()` 部分失敗：喚醒並 join 已建 workers 後返回錯誤，物件進入 Stopped。兩者都不改變 caller mask；呼叫端之後照常 `placement.release()` |
 | Poisoned | lock / condvar / join 失敗而無法證明停止時，`fail_stop()`，不返回、不釋放可能仍被使用的 buffers（P §4.2） |
-| 錯誤時的輸出 | 前置檢查錯誤（上表第 1–4 步）保證輸出未被修改；dispatch 後的錯誤視為輸出無效 |
+| 錯誤時的輸出 | 前置檢查錯誤（上表第 1–4 步）保證 `run()` 本身沒有修改輸出；dispatch 後的錯誤視為輸出無效。〔釐清〕這只描述 `run()` 被呼叫當下之後的行為；operator 在呼叫 `run()` 之前已經清零輸出，operator 層的保證見 C5 Errors |
 | Generation | 64-bit 單調遞增；理論上耗盡前回傳 `kGenerationExhausted`（實務不會發生，但契約要寫） |
 | Internal sync details | mutex/condvar 數量、slot 配置、通知方式 (a)/(b) 由 C 決定（`08` DF-05），只要滿足上面的規範性語意、通過 `05` 的測試並維持 blocking policy |
 | Errors | `kWrongThread`、`kInvalidArgument`、`kInvalidPlan`、`kExecutorNotStarted`、`kExecutorStopped`、`kBusy`、`kThreadCreateFailed`、`kAffinity*`、`kSyncPrimitiveFailed`、`kGenerationExhausted`、`kAllocationFailed`、`kPoisoned` |
@@ -630,14 +658,14 @@ Status prepare_compute_w8a8(const ConstF32View& x, const W8A8PreparedWeights& we
 | Inputs | FP32 `x`（M×K）、FP32 `w` 或 prepared weights、輸出 `y`（M×N，FP32）、workspace、plan、已 `start(placement)` 的 executor |
 | Outputs | `y`；`info` 記錄本次 scale 與執行資訊 |
 | Preconditions | Plan 的 shape 與 views 一致；executor capacity ≥ `plan.active_p`；views 互不重疊（輸出與 workspace 不得與輸入重疊）；prepared weights 與 workspace 由同一 shape 建立；所有 views 符合 C1 的 capacity 責任。〔R1, F04〕**FP32 路徑另外要求**：`x` 與 `w` 已在 setup 通過 `validate_finite`，且從那之後到本次呼叫返回前沒有被寫入（immutability precondition） |
-| Postconditions（成功時） | FP32：`y = XW`（數值規則見 `03` §2）。W8A8：`y = float(acc) * scale_xw`，其中 `acc` 是量化後 X 與 W 的精確 INT32 乘積和（`03` §3） |
+| Postconditions（成功時） | FP32：`y = XW`（數值規則見 `03` §2）。W8A8：`y = float(acc) * scale_xw`，其中 `acc` 是量化後 X 與 W 的精確 INT32 乘積和（`03` §3）；回傳 OK 時 y 的每個邏輯元素都是 finite（`03` §3.5） |
 | 每次呼叫的檢查 | 只做 O(1) 的 metadata 檢查（shape、plan、executor capacity），屬於 operator 成本的一部分 |
 | 〔R1, F04〕Finite 保證的範圍 | `linear_fp32` **不保證**在每次呼叫偵測非 finite 輸入；這不是降低要求，而是把 Proposal「非有限輸入須明確拒絕」放在唯一的執行點：setup 的 `validate_finite`（失敗即回報 `kNonFiniteInput`，該配置不進入任何計時）。若違反 immutability precondition，輸出可能非 finite，會在 untimed validation 被偵測為 `kNonFiniteOutput`／`kValidationFailed`；benchmark 另於 block 結束時重算輸入 hash 以偵測輸入被改寫（`04` §2.4）。W8A8 的 activation 則因 Proposal 要求每次重新量化，scale scan 本身就會在每次呼叫檢查 finite（`03` §3.1） |
 | Prepared weights | `prepare_w8a8_weights` 屬 setup（`setup_v1`、`sequence_total_v1` 計入）；FP32 路徑直接借用 W |
 | Activation | **每次呼叫**都重新掃描完整 X、重新計算 `scale_x` 並量化；所有 participants 共用同一對 scale，不逐 region 重算 |
 | Resource ownership / reuse | Caller 擁有 x、y、weights、workspace；workspace 在 setup 配置並 first-touch，之後每次呼叫重用；呼叫期間不得被其他 job 使用；不 resize、不釋放 |
 | Synchronization | 前後處理由 caller 串行；同步只發生在 `Executor::run` 內 |
-| Errors（〔R1, F06〕依發生位置） | **(1) dispatch 前的 O(1) 檢查**（`kInvalidShape`、`kInvalidPlan`、`kAliasing`、executor 前置檢查）：`y`、workspace 都未被修改。**(2) W8A8 的 scale scan**：NaN／±Inf 是在**掃描 X 時**被偵測（`kNonFiniteInput`），或 `max/127` 下溢（`kInvalidScale`）；此時 `acc` 已被清零，但**尚未量化**，`xq` 與 `y` 都未被修改。**(3) `combine_scales` 失敗**（`kInvalidScale`）：`acc` 已含本次乘積，`y` 未被修改。**(4) executor `run` 失敗**：`acc`（W8A8）或 `y`（FP32 已清零後）內容無效。dequantization 不會失敗（前一步已驗證 scale）。任何非 OK 的呼叫：該 sample 標 `invalid`，`y` 與 workspace 內容在下一次成功呼叫前視為未定義 |
+| Errors（〔R1, F06〕依發生位置；〔釐清〕分開「operator 自己能檢查的錯誤」與「只有 executor 能偵測的錯誤」） | **(1) operator 自己的 metadata 檢查**，在任何寫入之前（shape、plan、aliasing、`executor.capacity() >= plan.active_p`；`kInvalidShape`、`kInvalidPlan`、`kAliasing`、`kInvalidArgument`）：`y`、workspace 都**未被修改**。**(2) W8A8 的 scale scan**：NaN／±Inf 是在**掃描 X 時**被偵測（`kNonFiniteInput`），或 `max/127` 下溢（`kInvalidScale`）；此時 `acc` 已被清零，但**尚未量化**，`xq` 與 `y` 都未被修改。**(3) `executor.run()` 回傳的任何錯誤**：包括只有 executor 能判斷的前置檢查（`kWrongThread`、`kExecutorNotStarted`、`kExecutorStopped`、`kBusy`，C4.2）與 dispatch 後的失敗。此時 operator 已清零 FP32 的 `y`，或 W8A8 的 `acc`（且 `xq` 已寫入），所以 FP32 的 `y` 與 W8A8 的 workspace **無效**（可能已清零或部分更新）。Operator 不另外查詢 executor 的狀態：public API 沒有這個介面，本契約也不新增。**(4) `combine_scales` 失敗**（`kInvalidScale`）：`acc` 已含本次乘積，`y` 未被修改。**(5) dequantization 回報非 finite**（`kNonFiniteOutput`，`03` §3.5）：`y` 的邏輯元素內容未定義（可能部分寫入），padding 不變。任何非 OK 的呼叫：錯誤照常記錄（`error_code`、`error_site`），該 sample 標 `invalid`；除了第 (1) 類，`y` 與 workspace 內容在下一次成功呼叫前都視為未定義 |
 | E0 | E0-U-Q-01～12、E0-U-DQ-01～03、E0-I-OPF32-01～06、E0-I-OPW8-01～05、E0-I-SCOPE-01～04 |
 | Owner | A |
 | Dependency | `matrix`、`partition`、`compute_job`、`quantization`、`executor`（整合測試初期可只用 Direct） |
@@ -653,13 +681,15 @@ inline constexpr std::size_t kMaxKForInt32 = 133144;  // floor(INT32_MAX / 127^2
 // 全零 → 1.0f；否則 max/127.0f，若下溢為 0 → kInvalidScale。公式見 03 §3.1。
 Status compute_symmetric_scale(const ConstF32View& x, float* scale) noexcept;
 
-// q = clamp(std::round(x / scale), -127, 127)；scale 必須 finite 且 > 0
+// q = clamp(std::round(x / scale), -127, 127)；scale 必須 finite 且 > 0（否則 kInvalidScale）。
+// 前提：x 已通過 finite 掃描，量化期間不被寫入（03 §3.2）；違反時 q 未指定，不保證回報錯誤。
 Status quantize_symmetric(const ConstF32View& x, float scale, const I8View& q) noexcept;
 
 // scale_xw = scale_x * scale_w（float 乘法）；結果須 finite 且 > 0
 Status combine_scales(float scale_x, float scale_w, float* scale_xw) noexcept;
 
-// y = float(acc) * scale_xw，逐元素
+// y = float(acc) * scale_xw，逐元素。同一趟迴圈判斷 finite（乘法與走訪順序不變）；
+// 任一結果非 finite → kNonFiniteOutput，y 的邏輯元素視為無效（可能部分寫入），padding 不變（03 §3.5）。
 Status dequantize(const ConstI32View& acc, float scale_xw, const F32View& y) noexcept;
 
 Status validate_k_bound(std::size_t k) noexcept;                 // k <= kMaxKForInt32

@@ -29,8 +29,11 @@ ComputeJob make_fp32_job(const Fp32RegionArgs* args, const PartitionPlan* plan) 
 ComputeJob make_i8_job(const I8RegionArgs* args, const PartitionPlan* plan) noexcept;
 ComputeJob make_empty_job(const PartitionPlan* plan) noexcept;
 
-// fn and plan non-null; plan passes validate_plan; kind consistent with ctx
-// (ctx may be nullptr for kEmpty). Definition: src/core/compute_job.cpp (A).
+// Checks observable fields only (02 C3.1): fn and plan non-null; *plan passes validate_plan;
+// kind is a declared JobKind; ctx non-null for kFp32 / kI8 / kTestProbe (may be nullptr for
+// kEmpty). The pointee type and lifetime of ctx cannot be checked at run time: jobs must come
+// from the matching factory, and args / plan must outlive Executor::run.
+// Definition: src/core/compute_job.cpp (A).
 Status validate_job(const ComputeJob& job) noexcept;
 
 }  // namespace cpulp

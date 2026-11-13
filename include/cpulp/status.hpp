@@ -16,7 +16,7 @@ enum class ErrorCode : std::uint16_t {
   kAliasing,               // output overlaps an input or workspace
   kInvalidPlan,            // incomplete / overlapping / empty region, active_p > capacity
   kNonFiniteInput,         // NaN / +-Inf input
-  kNonFiniteOutput,        // NaN / +-Inf output found during validation
+  kNonFiniteOutput,        // NaN / +-Inf output: validation, or W8A8 dequantize (03 §3.5)
   kInvalidScale,           // scale underflow to 0, non-finite, product under/overflow
   kRangeViolation,         // K above INT32 bound; INT8 value -128
   kAllocationFailed,

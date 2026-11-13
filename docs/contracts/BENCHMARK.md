@@ -17,10 +17,12 @@
 
 〔R1, F01〕build identity 的定義見 `07` §5；E0 evidence group 見 `05` §7。正式 gate 綁定**確切的 release binary**，不是 Git short SHA。
 
-0. 〔R1.1, N02〕`--artifacts-root` 位於 source checkout 之外；所有輸出只寫入其中（`07` §5.2）。在**每一個** session process 啟動前，`check_source_clean.py` 通過（`07` §5 第 8 條：整個 repo 無變更、source 目錄無被 ignore 的檔案、重算的 `source_tree_sha256` 等於 candidate）。
+〔目前規則〕下列條件由 `run_campaign.py` 在每次執行時完整檢查一次，並寫成授權紀錄；`cpulp_bench` 自己不跑 preflight，只接受帶有該授權的 formal 呼叫，`import_results.py` 匯入時再核對一次（errata R2-E1，已接受）。第 0、2、3 條另有註記。
+
+0. 〔R1.1, N02〕`--artifacts-root` 位於 source checkout 之外；所有輸出只寫入其中（`07` §5.2）。在**每一個** session process 啟動前，`check_source_clean.py` 通過（`07` §5 第 8 條：整個 repo 無變更、source 目錄無被 ignore 的檔案、重算的 `source_tree_sha256` 等於 candidate）。〔目前規則〕完整檢查（含重算 `source_tree_sha256`）每次 `run_campaign.py` 執行時做一次；之後每個 session 啟動前，只確認 bench、plan、order 的 SHA-256 沒變，且 `git status --porcelain` 為空（errata R2-E2）。
 1. 以 `--e0-report` 指定的 `<artifacts-root>/e0/<e0_group_id>/e0_report.json` 存在，且 `gate ∈ {PASS, PASS_WITH_WAIVERS}`（waiver 只允許 `05` §7.3 定義的 TSan 情況）。
-2. 該報告的 `source_rev` 與 `source_tree_sha256` 等於本次 checkout 的值，且 `dirty = false`。
-3. 該報告的 `candidate.binary_sha256` **等於** runner 啟動時自行計算的 `cpulp_bench` SHA-256；`candidate.build_variant_id` 等於本次的 `build_variant_id`；`candidate.platform_id` 等於本次 reference platform。
+2. 該報告的 `source_rev` 與 `source_tree_sha256` 等於本次 checkout 的值，且 `dirty = false`。〔目前規則〕formal 進入時必須相符的是 `source_tree_sha256`、`dirty = false`、candidate 的 binary SHA-256 與 `build_variant_id`。若 `source_rev` 不同但 `source_tree_sha256` 相同（例如只改 `docs/` 的 commit），只記為資訊註記。E0 gate 本身仍要求一個 evidence group 只有一個 `source_rev`（errata R2-E3）。
+3. 該報告的 `candidate.binary_sha256` **等於** runner 啟動時自行計算的 `cpulp_bench` SHA-256；`candidate.build_variant_id` 等於本次的 `build_variant_id`；`candidate.platform_id` 等於本次 reference platform。〔目前規則〕比對由 `run_campaign.py` 執行；runner 仍自行計算 SHA-256，並寫入每一列 raw data 與 manifest，供匯入時核對（errata R2-E1）。
 4. `build_info.json` 中 `fault_injection = false`、`trace = false`、`stub_count = 0`（〔R1.1, N03〕source 與 binary 兩項計數都為 0，`07` §5）。
 5. `configs/generated/main_matrix_v1.tsv` 與 `e2a_cells_v1.tsv` 的 SHA-256 等於凍結值（記於 `docs/decisions/CHANGELOG.md`，`01` §7）。
 6. Reference platform manifest 已凍結，且本次 `capture_platform.py` 的結果與它相容（CPU model、ISA、topology、allowed set 包含 CPU map）。
@@ -47,7 +49,7 @@
 | Scope | Timer start（緊接在…之前） | Timer end（緊接在…之後） | 包含 | 排除 |
 |---|---|---|---|---|
 | `compute_prequantized_v1` | `executor.run(job)` | `run()` 返回 | dispatch、caller 的 region、workers 的 region、completion 同步；Spawn 的 create／pin／start barrier／join | 清零、X 量化、W 準備、dequantization、validation、plan、executor start |
-| `operator_preallocated_v1` | `linear_fp32()` 或 `linear_w8a8()` | 該函式返回 | FP32：Y 清零 + run。W8A8：Acc 清零、完整 X 的 scale scan（含 finite 檢查）與量化、run、scale 合成、dequantization。每次呼叫的 O(1) 檢查；Spawn 的 create／pin／join | 輸入產生、prepared weights、buffer 配置、plan 建立、caller affinity setup、executor start、validation、checksum、logging |
+| `operator_preallocated_v1` | `linear_fp32()` 或 `linear_w8a8()` | 該函式返回 | FP32：Y 清零 + run。W8A8：Acc 清零、完整 X 的 scale scan（含 finite 檢查）與量化、run、scale 合成、dequantization（含同一趟的非 finite 判斷，`03` §3.5）。每次呼叫的 O(1) 檢查；Spawn 的 create／pin／join | 輸入產生、prepared weights、buffer 配置、plan 建立、caller affinity setup、executor start、validation、checksum、logging |
 | `setup_v1` | 每個 setup 元件各自量測（§2.5） | 同左 | 見 §2.5 | 單次 operator 呼叫 |
 | `teardown_v1` | `executor->stop()` 前 | `placement.release()` 返回後 | Pool：shutdown、喚醒、join；釋放該配置的 executor 物件、輸出、workspace、prepared weights；caller affinity 恢復與回讀（順序見 §2.3） | — |
 | `runtime_empty_v1` | `executor.run(empty_job)` | `run()` 返回 | 與 compute scope 相同的 dispatch／同步路徑，每個 active participant 執行 no-op region；Spawn 的 create／pin／join | 任何運算；**只描述**，不得從 operator median 相減（P §4.3） |
@@ -148,12 +150,19 @@ t1 = now_ns()                       ← 緊接在 Q10 返回之後
 
 | 配置 | 比對 |
 |---|---|
+| 所有輸出（先做） | 〔釐清〕比對前先確認輸出與 reference 的每個邏輯元素都是 finite；任一非 finite → 失敗，error 記錄 `kNonFiniteOutput`。即使兩者 bitwise 相同（例如兩邊都是 +Inf）也一樣 |
 | FP32，任一 scope | Y 對 FP64 reference：γ<sub>2K</sub> 界與 finite（`03` §2.2） |
 | W8A8，compute scope | Acc 對 INT64 reference：完全相等 |
-| W8A8，operator scope | Y 對參考管線：bitwise 相等；`scale_x` bitwise 相等（`03` §3.6） |
+| W8A8，operator scope | Y 對參考管線：bitwise 相等；`scale_x` bitwise 相等；`xq` 與 `ref_xq` 相等（`03` §3.6） |
 | 所有配置 | `validation_post` 的輸出 checksum 必須等於 `validation_pre`（輸入固定、運算確定） |
 
-任一失敗 → 該配置在本 session 的所有樣本標 `invalid`（保留），error 記錄 `kValidationFailed`。
+任一失敗 → 該配置在本 session 的所有樣本標 `invalid`（保留），error 記錄 `kValidationFailed`（非 finite 時記錄 `kNonFiniteOutput`）。
+
+**實作狀態**：`src/bench/validation.cpp` 目前**沒有**第一列的 finite 檢查，也**沒有**比對 `xq`，因為 `check_w8a8_operator` 只接收 `y` 與 `scale_x`。補上的方式：
+- 只改 bench 內部函式，例如替 `check_w8a8_operator` 增加 `const ConstI8View& xq` 參數，由 `scopes.cpp` 傳入 workspace 的 `xq`；
+- 不改 public API。
+
+補上之前，W8A8 operator scope 的 validation 只算部分檢查。
 
 ---
 
@@ -241,7 +250,7 @@ DERIVED 推導（腳本以同樣邏輯計算，並與 `expected_counts` 比對�
 
 - 對每個 process block，先以固定 seed 產生一個 base permutation。
 - Replicate r（r = 0…5）使用 base permutation 循環位移 `round(r·n/6)` 個位置（n 為 block 內配置數），讓每個配置在不同 replicate 落在不同位置，避免永遠「FP32 先、W8A8 後」或「Direct 先、Pool 後」。
-- 輸出 `order_<campaign>.tsv`（replicate、block、position、config_id），進 Git 並記 hash。
+- 輸出 `order_<campaign>.tsv`（replicate、block、position、config_id），進 Git 並記 hash。〔目前規則〕formal order 不提交進 source Git：`run_campaign.py` 以 `--order` 與 `--order-seed` 驗證 order 與該 seed 的產生結果逐位元組相同，再複製到 campaign 目錄，並記錄 SHA-256 與 seed；之後經 `import_results.py` 匯入 `results/`（errata R2-E4）。
 - E2a block 以同樣方法排序 18 cells × 3 sequences。
 
 說明：配置數多於 6，無法讓每個配置在每個位置出現相同次數；這是**預先產生並公開的 block-balanced order**，不宣稱完全平衡（PL v0.3）。
@@ -444,7 +453,12 @@ CSV 一律存放下表的**字串值**；C++ 端以 `to_csv()`／`from_csv()` �
 
 - 每個 block、每個 cell：sequence 總時間的中位數 $L_{cell,b}$。
 - 配對比值 $L_{spawn}/L_{pool}$、$L_{direct}/L_{pool}$，依 §7.1–§7.3 彙整。
-- 輔助線性估計 $\hat L(R) = S + R \cdot t + F$：S、F 取自同 build、同平台主矩陣對應配置的 `setup_total` 與 `teardown` session medians；t 取自 q-like、M=1、N、P=4 的 operator-scope session medians；checksum 成本另以 diagnostic 量測。報告實測與估計的差異。
+- 輔助線性估計 $\hat L(R) = S + R \cdot t + F$。〔釐清〕S、t、F 的來源：
+  - **Counterpart**：每個 E2a cell 對應主矩陣中 dtype、executor、partition、P 都相同的 operator-scope 配置，也就是 `q-m1-<dtype>-direct-none-p1-op`、`q-m1-<dtype>-spawn-n-p4-op`、`q-m1-<dtype>-pool-n-p4-op`。Direct1 用 Direct／none／P1，**不是** P=4（主矩陣沒有 Direct P=4）。
+  - S、t、F 都取自同一個 counterpart：S 是該配置的 `setup_total` 值，F 是 `teardown` 值（每個 session 各一列），t 是 timed 樣本的 session median。
+  - **配對**：E2a block `b_k` 對應同一 campaign、同一 `binary_sha256`、同一 `platform_id` 的主矩陣 replicate `r_k` 的 `q-m1` session。這只是依序號配對，兩邊是不同的 process，所以實測與估計的差異只作描述，不計算 interval。
+  - **缺漏**：以下情況把該 (cell, k) 標為 `missing_counterpart`：`r_k` 的 counterpart 缺失、`not_run`、`invalid`、valid timed 少於 10 個，或 `setup_total`／`teardown` 列無效。build 或平台不同時，標為 `mismatched_identity`。這兩種情況都不估計，也不以其他 session、其他 P 或其他 executor 代替。報告列出每個 cell 已配對與未配對的數量；E2a 的實測 $L_{cell,b}$ 照常報告。
+  - checksum 成本另以 diagnostic 量測。報告實測與估計的差異。
 - 〔C-08〕**不報告 break-even R 或任何外推的 crossover**（P §4.4：三個 R 只用於描述攤提趨勢）。PL v0.3 曾提供 break-even 公式；本契約依 P 不採用。
 
 ### 7.6 E3 Additive Null Model（P §4.4；LR R1）

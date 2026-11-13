@@ -34,6 +34,42 @@
 - Renamed the file responsibility table to `docs/MODULE_RESPONSIBILITIES.tsv` (`implementer` replaces the people-assignment column `owner`) and its checker to `scripts/check_responsibilities.py`; added `CONTRIBUTING.md` responsibility row.
 - API, numerical rules, benchmark configuration and E0 IDs are unchanged. The script rename changes `source_tree_sha256`; there is no genuine E0 evidence to invalidate.
 
+## Unreleased — Pre-implementation specification corrections (lead decisions of 2026-11-13 applied)
+
+- Numerical: oracle and gamma bound for a nonzero FP32 starting value (E0-U-F32-04); the gamma
+  domain is stated; caller precondition for a nonzero INT32 starting accumulator (E0-U-I8-03).
+- W8A8: finite scales do not imply a finite output. Lead decision: `dequantize` checks finiteness
+  in the same pass, without changing the float multiply or the element order, and returns
+  `kNonFiniteOutput`; `y` is then invalid (may be partly written) and padding is unchanged. The
+  check is part of the timed W8A8 operator scope; there is no second pass. Untimed validation must
+  reject non-finite output even when the bit patterns match; the runner does not yet compare `xq`
+  or check finiteness (runner follow-up, not done).
+- Operator errors are split into operator-checkable errors (outputs unchanged) and executor
+  run-time errors (outputs invalid). `validate_job` checks only observable fields.
+  `quantize_symmetric` states its input precondition.
+- Lead decision: a successful `start(placement)` binds `placement.owner_thread()` as the executor's
+  owner. Without an owner, `run()` returns `kExecutorNotStarted` (Created) or `kExecutorStopped`
+  (failed start) and `stop()` is a successful no-op that keeps the state; with an owner,
+  `kWrongThread` comes first. E0-S-SHUT-01 means 100 new executor objects, each start -> stop ->
+  destroy; the state machine has no Stopped -> Ready transition.
+- Work packages: E0-U-Q-11 is accepted with WP-A3; A completes `validate_job` before WP-C2a
+  integration. Lead decision: E0-U-MAT-10 (c) is an integration acceptance (dev variants report
+  NOT_RUN until the test-only hook exists; the candidate runs (a)(b) only). The hook reaches
+  `Matrix::allocate` through a test-only Core bridge, so `cpulp_core` never depends on
+  `cpulp_runtime` (A coordinates, C sets it from the fault plan, B reads it); not implemented yet.
+  The MAT-10 (b) fixture is separated from E0-U-MAT-04 (b).
+- Errata C1–C3 are ACCEPTED for Starter development (lead decision); their wording is still not
+  verified against the missing freeze review. Contract sentences they supersede are marked.
+- E2a estimate counterparts and session pairing are defined. E0-I-SCOPE-01 expectations are split
+  by dtype. E0-U-MAT-04 names its two target functions. The `Matrix<const T>` wording is corrected.
+  Accepted errata R2-E1–E4 are marked next to the contract sentences they supersede.
+- Unchanged: public signatures and ABI, E0 IDs and CTest registration, the 164 + 18 matrix, the
+  numerical formulas, and the `FROZEN-SHA256` section.
+- Header and test-shell edits are comments and labels only, but they change
+  `source_tree_sha256`; no genuine E0 evidence exists yet. The contract files no longer match
+  `TRANSCRIPTION_SHA256.tsv`, which is a historical record and is not edited.
+- `contract-v1.0` is still pending.
+
 ## Frozen input hashes (machine-readable; read by `scripts/formal_preflight.py`)
 
 At freeze the lead adds one line per frozen input, exactly in this form (no Markdown around it):

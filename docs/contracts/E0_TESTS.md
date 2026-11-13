@@ -22,7 +22,7 @@
 
 | 元件 | 用途 |
 |---|---|
-| `test_harness.hpp` | `CPULP_CHECK(cond)`、`CPULP_CHECK_OK(status)`、`CPULP_EXPECT_CODE(status, code)`、`CPULP_REQUIRE_IMPLEMENTED(status)`。〔R1.1, N04〕每個 E0 case 以 `CPULP_CASE("E0-U-Q-03") { ... }` 定義；執行檔以 `--case <ID>` 只執行指定 case（未知 ID → exit 2）。每次執行把一筆結構化結果寫到 `$CPULP_E0_RESULTS_DIR/<ID>.<variant>.json`：`{"id","variant","build_variant_id","binary_sha256","result":"PASS|FAIL|NOT_RUN","checks_executed","reason"}`。`checks_executed == 0` → FAIL。`main` 回傳 0／1／77（只有 NOT_RUN 時回傳 77） |
+| `test_harness.hpp` | `CPULP_CHECK(cond)`、`CPULP_CHECK_OK(status)`、`CPULP_EXPECT_CODE(status, code)`、`CPULP_REQUIRE_IMPLEMENTED(status)`。〔R1.1, N04〕每個 E0 case 以 `CPULP_CASE("E0-U-Q-03") { ... }` 定義；執行檔以 `--case <ID>` 只執行指定 case（未知 ID → exit 2）。每次執行把一筆結構化結果寫到 `$CPULP_E0_RESULTS_DIR/<ID>.<variant>.json`：`{"id","variant","build_variant_id","binary_sha256","result":"PASS|FAIL|NOT_RUN","checks_executed","reason"}`。〔目前規則〕`CPULP_E0_RESULTS_DIR` 是 checkout 外的 `<artifacts-root>/e0-cases/<preset>/`；每筆紀錄另含 `schema_version`、`executable`、`source_rev`、`source_tree_sha256`、`started_utc`、`finished_utc`（errata C1、C3，已接受）。`checks_executed == 0` → FAIL。`main` 回傳 0／1／77（只有 NOT_RUN 時回傳 77） |
 | `GuardedMatrix<T>` | 在 buffer 前後各放 4 KiB canary，padding（`ld > cols`）填 sentinel；測試結束檢查 canary 與 sentinel 未被改變，用來證明「沒有越界讀寫、沒碰 padding」 |
 | `DeterministicRng` | SplitMix64 與 `04` §4 的映射；產生 fixture |
 | `ProbeJob` | 一個 `JobKind::kTestProbe` 的 `RegionFn`。〔R1, F09〕它**不從 plan 推論**誰執行了 region，而是記錄**實際觀測**：對 region 內每個 element 在 `coverage` 陣列做 `atomic fetch_add(1)`；對每個 region 記錄 (a) 執行它的 `pthread_self()`、(b) 執行當下的 `sched_getcpu()`、(c) region 的 index（以 region 起點在 plan 中查表，只用於報告）。測試再把觀測值與「caller thread」、`map.cpu[r]`、以及 executor 的 worker handle（§5.1 測試 hook）比對。讓 executor 測試完全不依賴 kernel |
@@ -39,13 +39,13 @@
 | E0-U-MAT-01 | `required_extent`：一般值、`rows=1`、`ld=cols`、`ld>cols` | 等於 `(rows-1)*ld+cols` |
 | E0-U-MAT-02 | 任一維度為 0 | `kInvalidShape` |
 | E0-U-MAT-03 | `ld < cols` | `kInvalidStride` |
-| E0-U-MAT-04 | `rows*ld` 溢位 `size_t` | `kSizeOverflow` |
+| E0-U-MAT-04 | 〔釐清〕兩個不同的 `size_t` 溢位條件，分開呼叫兩個函式：(a) `required_extent`：`(rows-1)*ld + cols` 溢位（例如 rows=2、cols=1、ld=`SIZE_MAX`）；(b) `Matrix::allocate`：extent 不溢位、但容量 `rows*ld` 溢位（64-bit 下 rows=2、cols=1、ld=2^63，extent = 2^63+1） | 兩者都回傳 `kSizeOverflow`；(b) 的 `*out` 保持不變。(b) 會抓出「`allocate` 只重用 extent 公式」的實作。位元組數 `rows*ld*sizeof(T)` 的溢位由 E0-U-MAT-10 測試 |
 | E0-U-MAT-05 | view extent 超過 capacity | `kInsufficientCapacity` |
 | E0-U-MAT-06 | `validate_gemm_*`：K 不一致、Y 形狀錯誤、輸出與輸入重疊（部分重疊、完全相同） | 前兩者 `kInvalidShape`，重疊 `kAliasing`；合法情況回傳正確 shape |
 | E0-U-MAT-07 | `Matrix::allocate`：位址 64-byte 對齊；move 後原物件 empty；capacity = rows·ld | 全部成立 |
 | E0-U-MAT-08 | `zero_logical` 在 padded view 上 | 邏輯元素全為 0；padding sentinel 與 canary 不變 |
 | E0-U-MAT-09 | 〔R1, F04〕`validate_finite`：NaN、+Inf、−Inf 分別放在第一個、最後一個、中間元素；padding 放 NaN | 邏輯元素含非 finite → `kNonFiniteInput`；只有 padding 含 NaN → OK |
-| E0-U-MAT-10 | 〔R1, F12〕`Matrix::allocate`：`out` 已非空；`rows*ld*sizeof(T)` 溢位；以 fault hook 模擬 `posix_memalign` 失敗 | 依序 `kInvalidArgument`、`kSizeOverflow`、`kAllocationFailed`；三種情況 `*out` 都保持不變；沒有拋出例外 |
+| E0-U-MAT-10 | 〔R1, F12〕`Matrix::allocate`：(a) `out` 已非空；(b) `rows*ld*sizeof(T)` 溢位；(c) 以 fault hook 模擬 `posix_memalign` 失敗。〔釐清〕(b) 的 fixture 必須讓 `rows*ld` 可以表示、只有乘上 `sizeof(T)` 才溢位，以便和 MAT-04 (b) 的 `rows*ld` 溢位區分，例如 `Matrix<float>`、rows=1、cols=1、ld=`SIZE_MAX/sizeof(float)+1`（64-bit 下為 2^62） | 依序 `kInvalidArgument`、`kSizeOverflow`、`kAllocationFailed`；三種情況 `*out` 都保持不變；沒有拋出例外。〔釐清〕(c) 需要 test-only fault hook（§5.1，經由 Core 層的 test-only bridge，分工見 `06` WP-B1），hook 只存在於 `CPULP_FAULT_INJECTION=ON` 的 build：dev-debug、dev-asan 必須執行 (a)–(c)；candidate（release，沒有 hook）只執行 (a)(b)，這就是該 variant 的完整要求。dev variants 在 hook 可用之前回報 NOT_RUN；(a)(b) 通過只算元件檢查，不算整個 ID PASS（`06` WP-B1） |
 
 ### 3.2 Partition（owner：B）
 
@@ -66,7 +66,7 @@
 | E0-U-F32-01 | 小 shapes (1,13,17)、(7,13,11)、(5,9,19)（PL v0.3）與 (3,1,5)，全 region | 固定容差 **且** γ 界（`03` §2.2） |
 | E0-U-F32-02 | 同上，以 padded ld 與 `GuardedMatrix` | 同上；canary 與 padding 不變 |
 | E0-U-F32-03 | 只計算一個子 region（M 段、N 段、tail） | region 內正確；region 外輸出保持原值 |
-| E0-U-F32-04 | 累加語意：輸出預先填非零值 | 結果 = 原值 + XW（γ 界，基準為原值加 reference） |
+| E0-U-F32-04 | 累加語意：輸出預先填非零值 $y^{(0)}$；測試在呼叫 kernel 前保存 $y^{(0)}$ 的副本。必須包含 K=1、$y^{(0)}=2^{20}$、x=`0.1f`、w=`0.2f` 這組（乘積小於 $y^{(0)}$ 的半個 ulp） | 〔釐清〕使用 `03` §2.2.1 的非零起始值 oracle：$r' = \mathrm{double}(y^{(0)}) + r$，$|y - r'| \le \gamma_{2K+2}(|y^{(0)}| + a) + 10^{-5}$；不用固定容差。上面那組在正確的無 FMA kernel 下得到 $y = 2^{20}$，會違反舊的 $\gamma_{2K}a$ 界，但符合新界。這證明測試檢查的是「從原值累加」，而不是錯把起始值當 0 |
 | E0-U-F32-05 | 大 K：M=2、N=3、K=8192 | γ 界 |
 | E0-U-F32-06 | Cancellation fixture（正負大值抵消） | 只用 γ 界 |
 | E0-U-F32-07 | Finite：輸出全部 finite | 是 |
@@ -78,7 +78,7 @@
 |---|---|---|
 | E0-U-I8-01 | 隨機 INT8（範圍 [−127, 127]）小 shapes 與 tails | 每個 acc 與 INT64 reference **完全相等** |
 | E0-U-I8-02 | 全 ±127 極值、交錯正負 | 完全相等 |
-| E0-U-I8-03 | Padded ld、子 region、累加語意 | 完全相等；region 外與 padding 不變 |
+| E0-U-I8-03 | Padded ld、子 region、累加語意。〔釐清〕累加語意的起始值 $acc^{(0)}$ 必須滿足 `03` §3.4 的前提 $|acc^{(0)}| + K\cdot127^2 \le$ `INT32_MAX`（以 int64 計算）；fixture 至少含一個非零、正負都有的 $acc^{(0)}$ | 每個 acc 等於 $acc^{(0)}$ + INT64 reference（以 int64 比對，完全相等）；region 外與 padding 不變。從 0 開始的 K 邊界仍由 E0-U-I8-04 負責 |
 | E0-U-I8-04 | K 邊界：M=N=1、K=133144、全為 127（acc = 2,147,479,576） | 完全相等，無溢位 |
 | E0-U-I8-05 | `validate_k_bound(133144)` 成功；`validate_k_bound(133145)` | 後者 `kRangeViolation` |
 | E0-U-I8-06 | `validate_symmetric_int8` 遇到 −128 | `kRangeViolation` |
@@ -88,7 +88,7 @@
 | ID | 測試內容 | Pass 條件 |
 |---|---|---|
 | E0-U-JOB-01 | `make_fp32_job`、`make_i8_job`、`make_empty_job` 的 `fn`、`ctx`、`plan`、`kind` | 正確；同一 dtype 多次呼叫回傳**同一個** `fn` 指標 |
-| E0-U-JOB-02 | `validate_job`：`fn` 或 `plan` 為空、plan 非法、kind 與 ctx 不符 | 對應錯誤碼 |
+| E0-U-JOB-02 | `validate_job`：`fn` 或 `plan` 為空、plan 非法、kind 不是宣告的值、`kFp32`／`kI8`／`kTestProbe` 的 ctx 為 nullptr；以及正例：`kEmpty` 配 nullptr ctx、各 kind 配非空 ctx | 〔釐清〕依 `02` C3.1 的檢查範圍表回傳 `kInvalidArgument` 或 `kInvalidPlan`；正例回傳 OK。ctx 指向錯誤型別的情況**不在測試範圍**：`const void*` 在執行期無法辨識型別，這是 factory 與呼叫端的前提 |
 | E0-U-JOB-03 | 以 serial loop（測試中逐一呼叫 `fn(ctx, regions[i])`）跑完整 plan | 結果等於單一 region 的結果（FP32 bitwise、INT8 exact） |
 
 ### 3.6 Quantization 與 dequantization（owner：A；oracle：B 的參考量化器）
@@ -105,10 +105,10 @@
 | E0-U-Q-08 | Padded ld：padding 填入比真實值大很多的數與 NaN | scale 不受 padding 影響、不回報 NonFinite；padding 不被修改 |
 | E0-U-Q-09 | `quantize_symmetric` 收到非 finite 或 ≤ 0 的 scale | `kInvalidScale` |
 | E0-U-Q-10 | `combine_scales`：乘積下溢為 0、溢位為 Inf | `kInvalidScale` |
-| E0-U-Q-11 | `prepare_w8a8_weights`：W 含 NaN；K 超過上界 | `kNonFiniteInput`；`kRangeViolation` |
+| E0-U-Q-11 | `prepare_w8a8_weights`：W 含 NaN；K 超過上界 | `kNonFiniteInput`；`kRangeViolation`。〔釐清〕`prepare_w8a8_weights` 由 WP-A3 實作，所以本 case 列在 WP-A3 的驗收，不是 WP-A1（ID 與 CTest 註冊不變） |
 | E0-U-Q-12 | 決定性：同一輸入重複量化 100 次 | 每次 bitwise 相同 |
 | E0-U-DQ-01 | `dequantize` 對隨機 acc 與 scale | 與 `float(acc) * scale_xw` 參考 bitwise 相同 |
-| E0-U-DQ-02 | \|acc\| > 2^24 的值 | 與參考 bitwise 相同（記錄轉換捨入，`03` §3.5） |
+| E0-U-DQ-02 | \|acc\| > 2^24 的值；〔釐清〕另含 finite scale 但輸出溢位的 fixture：acc = 16129、`scale_xw` = `0x1.040c2p+116`（等於 X=W=2^65 時的 scale 乘積） | 前者與參考 bitwise 相同（記錄轉換捨入，`03` §3.5）；後者回傳 `kNonFiniteOutput`。這證明「scale finite」不被當成「輸出 finite」 |
 | E0-U-DQ-03 | Padded Y | padding 不被修改 |
 
 ### 3.7 Affinity（owner：C）
@@ -164,14 +164,14 @@
 | E0-I-OPF32-02 | Padded strides（X、W、Y 各自 padded） | 同上；padding、canary 不變 |
 | E0-I-OPF32-03 | Bitwise parity 診斷：同一輸入在所有 executor／partition／P 之間 | 記錄；mismatch 列入報告並調查 |
 | E0-I-OPF32-04 | 輸出預先填 NaN 再呼叫 | 結果正確（證明 wrapper 確實清零） |
-| E0-I-OPF32-05 | dispatch 前錯誤（plan shape 不符、capacity 不足） | 對應錯誤碼；輸出未被修改 |
+| E0-I-OPF32-05 | 〔釐清〕錯誤分兩類（`02` C5 Errors）：(a) operator 自己能檢查的 metadata 錯誤：plan shape 與 views 不符、`executor.capacity() < plan.active_p`；(b) 只有 `executor.run()` 能偵測的錯誤：executor 尚未 `start()`、已 `stop()` | (a) 回傳對應錯誤碼；`y` 的邏輯元素、padding 與 canary 都 bitwise 不變。(b) operator 原樣回傳 executor 的錯誤碼（`kExecutorNotStarted`、`kExecutorStopped`）；**不**檢查 `y` 的內容（契約只保證 `y` 無效，因為 operator 已先清零），但 padding 與 canary 仍不變。之後用正常 start 的 executor 呼叫，結果正確 |
 | E0-I-OPF32-06 | 〔R1, F04〕Runner 路徑：以含 NaN（以及另一次含 +Inf）的 X 或 W 啟動一個 FP32 process block（`--mode=e0`） | block 開始的 `validate_finite` 回報 `kNonFiniteInput`；該 block 所有配置的列為 `invalid`；**沒有任何 `timed` 或 `warmup` 列被產生**；process 以非零狀態結束 |
 | E0-I-OPW8-01 | `linear_w8a8`：小 shapes＋tails，所有 executor × {M, N} × P | 輸出與參考管線 **bitwise** 相同；`scale_x` bitwise 相同（`03` §3.6） |
 | E0-I-OPW8-02 | Padded strides | 同上；padding 不變 |
 | E0-I-OPW8-03 | Compute scope：`prepare_compute_w8a8` + `run(i8_job)` | acc 與 INT64 reference 完全相等 |
 | E0-I-OPW8-04 | Acc 預先填垃圾值再呼叫 operator | 結果仍 bitwise 正確（證明 wrapper 清零 acc） |
-| E0-I-OPW8-05 | 〔R1, F06〕X 含 NaN（另一次為 ±Inf） | 回傳 `kNonFiniteInput`，錯誤在 **scale scan** 階段產生：trace 中有 `scan_begin` 但沒有 `quantize_begin`；`xq` 與 `y` 的內容與呼叫前 bitwise 相同；`acc` 已被清零 |
-| E0-I-SCOPE-01 | Trace build：operator scope（FP32、W8A8） | 事件順序：`timer_start < zero_begin < … < dispatch < caller_region < completion < dequant_end < timer_end`；W8A8 的 scan／quantize 在 timer 內 |
+| E0-I-OPW8-05 | 〔R1, F06〕X 含 NaN（另一次為 ±Inf）。〔釐清〕另一次：X 與 W 都是 finite 的 $2^{65}$（M=N=K=1） | NaN／Inf：回傳 `kNonFiniteInput`，錯誤在 **scale scan** 階段產生：trace 中有 `scan_begin` 但沒有 `quantize_begin`；`xq` 與 `y` 的內容與呼叫前 bitwise 相同；`acc` 已被清零。$2^{65}$：`prepare_w8a8_weights` 與 scale 都成功，operator 回傳 `kNonFiniteOutput`（來自 dequantization，`03` §3.5），該呼叫不得回傳 OK |
+| E0-I-SCOPE-01 | Trace build：operator scope，FP32 與 W8A8 分別檢查。〔釐清〕FP32 沒有量化與反量化步驟 | **FP32**：`timer_start < zero_begin < zero_end < dispatch < caller_region_begin < caller_region_end < completion < timer_end`，而且**沒有** `scan_*`、`quantize_*`、`dequant_*` 事件。**W8A8**：`timer_start < zero_begin < zero_end < scan_begin < scan_end < quantize_begin < quantize_end < dispatch < caller_region_begin < caller_region_end < completion < dequant_begin < dequant_end < timer_end`。兩個 dtype 都通過，本 ID 才 PASS；只做完 FP32 只算元件檢查。`timer_*` 事件由 runner（`src/bench/scopes.cpp`）埋點，目前**尚未**埋點，屬於 runner 的後續修正 |
 | E0-I-SCOPE-02 | Trace build：compute scope | zero／quantize 事件在 `timer_start` 之前；`timer_start` 緊接 dispatch |
 | E0-I-SCOPE-03 | Trace build：setup 之後的第一個 timed 呼叫 | Pool 不在 timed 呼叫中建立任何 thread（無 lazy create） |
 | E0-I-SCOPE-04 | Trace build：`sequence_total_v1` 的 R=1 與 R=3 | 事件順序完全符合 `04` §2.6 的 Q1–Q10：`timer_start < affinity_save < alloc < weight_prep < plan < executor_start_end < 恰 R 次 operator < checksum < executor_stop_end < release < affinity_restore < timer_end`；`affinity_save` 只出現一次；沒有隱藏的 warmup |
@@ -191,15 +191,15 @@
 | E0-S-FAULT-04 | Caller restore 注入失敗 | `placement.release()` 回傳 `kAffinityRestoreFailed`；benchmark 層級把該 session 標為無效並結束 process（後續配置不得承接錯誤的 placement） |
 | E0-S-FAULT-05 | 真實（非注入）的 affinity 失敗：CPU map 含不在原 allowed set 的 CPU | `placement.acquire()` 失敗（`kAffinityInvalidMap`），caller mask 不變，沒有建立任何 thread |
 | E0-S-FAULT-06 | 〔R1, F06〕W8A8 operator 在 **scale scan** 偵測到 NaN 而失敗之後，executor 的狀態 | executor 仍為 Ready（`run` 根本沒被呼叫）；下一次以正常輸入呼叫，結果 bitwise 正確 |
-| E0-S-SHUT-01 | 重複 start／stop 100 次 | 沒有 thread 或記憶體洩漏（ASan／存活 thread 計數） |
+| E0-S-SHUT-01 | 重複 start／stop 100 次。〔釐清〕指 100 個**新的** executor 物件，各自 `make_executor` → `start(placement)` → `stop()` → 銷毀；不是讓同一個已 stop 的物件重新 `start()`（`02` C4.2 狀態機沒有 Stopped → Ready）。重複 `stop()` 由 SHUT-02 測試 | 沒有 thread 或記憶體洩漏（ASan／存活 thread 計數） |
 | E0-S-SHUT-02 | `stop()` 呼叫兩次 | 第二次為成功 no-op |
-| E0-S-SHUT-03 | `stop()` 之後 `run()`；`start()` 之前 `run()` | `kExecutorStopped`；`kExecutorNotStarted` |
+| E0-S-SHUT-03 | `stop()` 之後 `run()`；`start()` 之前 `run()`。〔釐清〕另加：`start()` 之前由**非** placement owner 的 thread 呼叫 `run()`；`start()` 失敗後呼叫 `run()`；在 Created 與 `start()` 失敗後各呼叫一次 `stop()`，再呼叫 `run()` | `kExecutorStopped`；`kExecutorNotStarted`；非 owner 在 `start()` 之前也得到 `kExecutorNotStarted`（此時還沒有 owner，`02` C4.2）；`start()` 失敗後得到 `kExecutorStopped`；沒有 owner 時 `stop()` 回傳 OK 且不改變狀態，所以之後的 `run()` 仍分別得到 `kExecutorNotStarted`、`kExecutorStopped` |
 | E0-S-SHUT-04 | Pool 只用過 `active_p = 1`（workers 從未收到工作）就 `stop()` | 所有 workers 被喚醒並 join，不 hang |
 | E0-S-SHUT-05 | 〔R1.1, N01〕Death test：Pool 在 **Ready** 狀態（未呼叫 `stop()`）被解構；分別由 owner thread 與非 owner thread 解構 | 子 process 以 SIGABRT 結束，stderr 含 `executor destroyed while Ready`；沒有呼叫 pure virtual（不出現 "pure virtual method called"） |
 | E0-S-SHUT-06 | 〔R1.1, N01〕在 Stopped、Created、`start()` 失敗後三種狀態下解構三種 executor，其中 Stopped 的 Pool 由非 owner thread 解構 | 正常結束；ASan 無洩漏；存活 worker 計數為 0 |
 | E0-S-SHUT-07 | 〔R1.1, N01〕錯誤 cleanup 路徑：以 fault injection 讓 `run_config` 在 setup S4、validation、timed 呼叫中途各失敗一次 | 每次都依 T1→T3 先 `stop()` 再釋放資源再 `placement.release()`；沒有 fail_stop；trace 中 `executor_stop_end` 早於任何借用 buffer 的釋放 |
 | E0-S-BUSY-01 | 〔R1, F08〕重入：ProbeJob 的 region 0（由 owner thread 執行）內再次呼叫同一 executor 的 `run()` | 內層回傳 `kBusy`；外層 `run()` 照常完成且 coverage 正確 |
-| E0-S-BUSY-02 | 〔R1, F08〕非 owner thread 呼叫 `run()`、`stop()`：分別在 executor 閒置時與另一個 `run()` 進行中時 | 兩種情況都回傳 `kWrongThread`（優先於 `kBusy`，`02` C4.2 前置檢查表）；executor 狀態與進行中的 job 不受影響 |
+| E0-S-BUSY-02 | 〔R1, F08〕`start()` 成功之後，非 owner thread 呼叫 `run()`、`stop()`：分別在 executor 閒置時與另一個 `run()` 進行中時 | 兩種情況都回傳 `kWrongThread`（優先於 `kBusy`，`02` C4.2 前置檢查表）；executor 狀態與進行中的 job 不受影響 |
 | E0-S-TSAN-01 | `dev-tsan`：tiny jobs 的 REPEAT-01、SHUT-01、FAULT-01、COVER-04 | TSan 無 data race 報告。若 TSan 在該環境無法執行（見 `08` R-05），標 **NOT_RUN** 並記錄原因，不得標 PASS；是否能以 waiver 通過 gate 依 §7.3 |
 
 ### 5.1 Fault injection 介面（owner：C，只在 `CPULP_FAULT_INJECTION=ON` 的測試 build 編入）
@@ -211,7 +211,7 @@ struct FaultPlan {
   int fail_thread_create_at = -1;   // 第 k 次 pthread_create 回傳 EAGAIN（-1 表示不注入）
   int fail_worker_pin_at = -1;      // 第 r 個 worker 的 pin 失敗
   bool fail_caller_restore = false;
-  bool fail_aligned_alloc = false;  // 〔R1〕Matrix::allocate 的 posix_memalign 失敗（E0-U-MAT-10）
+  bool fail_aligned_alloc = false;  // 〔R1〕Matrix::allocate 的 posix_memalign 失敗（E0-U-MAT-10；經 Core 層 test-only bridge，06 WP-B1）
 };
 void set_fault_plan(const FaultPlan& plan) noexcept;
 void clear_fault_plan() noexcept;
@@ -309,7 +309,7 @@ E0 的證據來自**同一份 source 的多個 build variants**，但正式量�
 
 1. `tests/CMakeLists.txt` 依 registry 為每個 ID 註冊一個 CTest test（`07` §1），所以每個 ID 都是**一次獨立執行**。
 2. 每次執行寫出一筆 case 結果檔（§2 `test_harness.hpp`）。
-3. `e0_gate.py` 只以 case 結果檔判斷，不以 CTest 的 exit code 或「執行檔整體 PASS」判斷；它拒絕：缺少的 (ID, variant)、重複的結果、registry 以外的 ID、`checks_executed = 0`、不允許的 NOT_RUN、身分（`binary_sha256`、`build_variant_id`、`source_tree_sha256`）不符的結果。對應負面測試為 E0-U-GATE-01～05。
+3. `e0_gate.py` 只以 case 結果檔判斷，不以 CTest 的 exit code 或「執行檔整體 PASS」判斷；它拒絕：缺少的 (ID, variant)、重複的結果、registry 以外的 ID、`checks_executed = 0`、不允許的 NOT_RUN、身分（`binary_sha256`、`build_variant_id`、`source_tree_sha256`）不符的結果。〔目前規則〕也拒絕 `source_rev` 與 group 不符，或 `executable` 與 registry 不符的紀錄（errata C3，已接受）。對應負面測試為 E0-U-GATE-01～05。
 4. Registry 本身的 owner 為組長；各成員以 patch 新增自己負責的列（每列一行，衝突容易處理）。
 
 ## 8. E0 不能證明的事

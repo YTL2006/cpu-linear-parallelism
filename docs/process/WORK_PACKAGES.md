@@ -30,6 +30,12 @@
 4. **每個 WP 都要有實質程式工作**，並由另一位成員 review。
 5. **每人負責一個 RQ 的分析與報告章節**，另一位成員交叉審閱；三人共同參與實驗執行與最終報告。
 6. **既有程式碼**（任何成員的個人研究 repo）預設不複製；若經 A 核准並告知 B、C 而重用，必須記入 `docs/PROVENANCE.md`（`08` D-20）。
+7. **部分檢查不等於整個 ID PASS**：有些 E0 ID 需要多個 WP 的程式，例如：
+   - E0-U-JOB-01／03 需要三個 factory 或兩個 kernel；
+   - E0-I-SCOPE-01 需要 FP32 與 W8A8 兩種 dtype；
+   - E0-U-MAT-10 需要 fault hook。
+
+   各 WP 交付時通過的只是自己那部分的元件檢查。缺少的部分仍是 stub 時，case 回報 NOT_RUN，不得改寫成 PASS。所有部分都完成、case 結果為 PASS，整個 ID 才算通過。
 
 ## 2. 工作量評估與調整
 
@@ -77,8 +83,8 @@
 | Exact files | `src/quant/quantization.cpp`；`tests/unit/quant_*.cpp` |
 | Provided API | `02` C5.1 的宣告 |
 | Required implementation | `compute_symmetric_scale`（含明確 finite 檢查）、`quantize_symmetric`、`combine_scales`、`dequantize`、`validate_k_bound`、`validate_symmetric_int8`，全部依 `03` §3 |
-| Required tests | E0-U-Q-01～12、E0-U-DQ-01～03 |
-| Acceptance | 上列測試在 `dev-debug`、`dev-asan`、`release-portable` 全部 PASS；與 B 的參考量化器 bitwise 一致；vectorization report 附在 review 中（只作記錄） |
+| Required tests | E0-U-Q-01～10、E0-U-Q-12、E0-U-DQ-01～03。E0-U-Q-11 測的是 `prepare_w8a8_weights`（WP-A3 實作），列在 WP-A3 的驗收 |
+| Acceptance | 上列測試在 `dev-debug`、`dev-asan`、`release-portable` 全部 PASS；與 B 的參考量化器 bitwise 一致；`dequantize` 的非 finite 回報依 `03` §3.5；vectorization report 附在 review 中（只作記錄） |
 | Integration | 見 `07` §9 |
 | Teaching | 能解釋：為什麼禁止乘倒數、為什麼 NaN 需要明確檢查、K 上界從何而來、`int32→float` 何時不精確 |
 | Contribution | W8A8 數值管線的實作與驗證 |
@@ -101,13 +107,26 @@
 | 欄位 | 內容 |
 |---|---|
 | Prerequisites | WP-A1、WP-A2、WP-B3、WP-C2a 的 Direct（Spawn／Pool 完成後再擴充同一組測試） |
-| Exact files | `src/operator/linear_operator.cpp`；`tests/integration/operator_*.cpp` |
+| Exact files | `src/operator/linear_operator.cpp`；`tests/integration/operator_*.cpp`；`tests/unit/quant_test.cpp` 中的 E0-U-Q-11 |
 | Provided API | `02` C5 |
-| Required implementation | `prepare_w8a8_weights`、`make_w8a8_workspace`、`linear_fp32`、`linear_w8a8`、`prepare_compute_fp32`、`prepare_compute_w8a8`；依 `03` §6 的次序；trace 埋點（`05` §6） |
-| Required tests | E0-I-OPF32-01～05、E0-I-OPW8-01～05、E0-I-SCOPE-01～02（與 Starter 共同） |
+| Required implementation | `prepare_w8a8_weights`、`make_w8a8_workspace`、`linear_fp32`、`linear_w8a8`、`prepare_compute_fp32`、`prepare_compute_w8a8`；依 `03` §6 的次序；錯誤時的輸出狀態依 `02` C5 Errors 的分類；trace 埋點（`05` §6） |
+| Required tests | E0-U-Q-11、E0-I-OPF32-01～05、E0-I-OPW8-01～05、E0-I-SCOPE-01～02（與 Starter 共同） |
 | Acceptance | 對三種 executor 全部 PASS；W8A8 與參考管線 bitwise 一致；每次呼叫無配置（ASan 與 trace 確認） |
 | Teaching | 能逐步說明 operator scope 與 compute scope 的差異，以及 $O-C$ 為何不是純量化成本 |
 | Contribution | FP32／W8A8 完整 operator 與 scope 邊界 |
+
+### Starter 補完：`validate_job`（A）
+
+| 欄位 | 內容 |
+|---|---|
+| Prerequisites | WP-0；WP-B2 的 `validate_plan`（合法與非法 plan 的測試需要它） |
+| Exact files | `src/core/compute_job.cpp`；`tests/unit/compute_job_test.cpp` 中的 E0-U-JOB-02 |
+| Provided API | `02` C3.1（含 `validate_job` 的檢查範圍表） |
+| Required implementation | 只檢查 `02` C3.1 表中可觀測的欄位；不推論 `ctx` 指向的型別，不新增 tag 或 library 相依 |
+| Required tests | E0-U-JOB-02 |
+| Acceptance | **在 WP-C2a 整合之前**完成，因為 C2a 的 `run()` 前置檢查第 4 步會呼叫它；E0-U-JOB-02 在 registry 要求的 variants PASS |
+| JOB 的共同相依 | E0-U-JOB-01 需要 `make_fp32_job`（B3）、`make_i8_job`（A2）、`make_empty_job`（C2a）；E0-U-JOB-03 需要 FP32 與 INT8 kernel（B3、A2）。各 WP 只完成自己那部分的元件檢查；所有 factory 與 kernel 都完成後，這兩個 ID 才可能 PASS（§1 第 7 條） |
+| Contribution | 共同基礎設施（Starter） |
 
 ### FP64 Reference，給 B 的 oracle（WP-A4）
 
@@ -143,8 +162,9 @@
 | Exact files | `src/core/matrix.cpp`（所有 template 在此明確實例化，不修改 header）；`tests/unit/matrix_*.cpp` |
 | Provided API | `02` C1 |
 | Required implementation | `Matrix` 對齊配置（`posix_memalign`，不拋例外）與 move、`required_extent`、`validate_view`、`validate_gemm_*`、`view_byte_range`、`ranges_overlap`、`zero_logical`、`validate_finite`（〔R1〕） |
-| Required tests | E0-U-MAT-01～10 |
-| Acceptance | ASan 無錯；所有溢位情況被拒絕 |
+| Required tests | E0-U-MAT-01～09；E0-U-MAT-10 的 (a)(b) |
+| Acceptance | ASan 無錯；所有溢位情況被拒絕。〔釐清〕E0-U-MAT-10 的 (c)（`posix_memalign` 失敗注入）需要 test-only fault hook，列為**整合驗收**：B1 單獨交付時，MAT-10 在 dev variants 回報 NOT_RUN 是正確結果，不算 FAIL，也不算 PASS；candidate 只要求 (a)(b) |
+| MAT-10 fault hook（整合設計） | `Matrix::allocate` 在 `cpulp_core`，而 `cpulp_runtime` 依賴 `cpulp_core`，所以 core **不得**呼叫或依賴 runtime。做法：<ul><li>在 Core 層放一個 test-only 的最小 bool 狀態（bridge），只在 `CPULP_FAULT_INJECTION=ON` 時編譯；放在 `src/core` 的內部 header，不是 public API。</li><li>runtime 的 `set_fault_plan`／`clear_fault_plan` 依 `fail_aligned_alloc` 設定與清除這個 Core 狀態；相依方向仍是 runtime → core。</li><li>`Matrix::allocate` 在真正呼叫 `posix_memalign` 之前讀取它；為 true 時回傳 `kAllocationFailed`，`*out` 不變。</li></ul>分工：A 協調並整合 Core bridge；C 負責 fault plan 的設定、清除與 runtime 端的 faults；B 在 `Matrix::allocate` 中使用這個 hook；C 與 B 以 E0-U-MAT-10 (c) 對照測試兩端（C 的 setter 確實設定與清除 Core 狀態，B 的注入點因此回傳 `kAllocationFailed`）。時間點：WP-B1 與 WP-C2a 正式整合時。正式 build 不含 bridge 與 hook。目前**尚未實作**，CMake 也尚未修改；若新增檔案，要同步更新 `docs/MODULE_RESPONSIBILITIES.tsv` |
 | Teaching | 能用 `ld` 解釋 global stride 與 padded matrix，並說明為何不能用 tile 寬度當 stride |
 | Contribution | 共同資料表示法 |
 
@@ -225,10 +245,10 @@ WP-C1 → WP-C2a（executor 基底 + worker 啟動 helper + Direct + empty job�
 
 | 欄位 | 內容 |
 |---|---|
-| Prerequisites | WP-C1、WP-B2 |
-| Exact files | `src/runtime/executor.cpp`（`make_executor`、基底類別、狀態機、前置檢查順序、記錄建立 Executor 的 thread（契約稱 owner thread））、`src/runtime/worker_start.hpp/.cpp`（〔R1〕共用 helper：建立一個 worker thread、在 thread 內 pin 到指定 CPU 並回讀、回報 ready；Spawn 與 Pool 共用）、`src/runtime/direct.cpp`、`src/runtime/empty_job.cpp`、`src/runtime/fault_injection.*`；`tests/integration/executor_*.cpp` |
+| Prerequisites | WP-C1、WP-B2；A 的 `validate_job`（§4「Starter 補完」） |
+| Exact files | `src/runtime/executor.cpp`（`make_executor`、基底類別、狀態機、前置檢查順序；在 `start(placement)` 成功時記錄 owner thread，`02` C4.2）、`src/runtime/worker_start.hpp/.cpp`（〔R1〕共用 helper：建立一個 worker thread、在 thread 內 pin 到指定 CPU 並回讀、回報 ready；Spawn 與 Pool 共用）、`src/runtime/direct.cpp`、`src/runtime/empty_job.cpp`、`src/runtime/fault_injection.*`；`tests/integration/executor_*.cpp` |
 | Provided API | `02` C3.1 的 `make_empty_job`、C4.2 |
-| Required implementation | 狀態機；`02` C4.2 前置檢查順序（`kWrongThread` → lifecycle → `kBusy` → job／plan）；Direct；worker 啟動 helper 與失敗回報；fault／觀測 hooks（`05` §5.1） |
+| Required implementation | 狀態機；`02` C4.2 前置檢查順序（`kWrongThread` → lifecycle → `kBusy` → job／plan；尚未記錄 owner 時跳過第 1 步）；Direct；worker 啟動 helper 與失敗回報；fault／觀測 hooks（`05` §5.1；其中 `fail_aligned_alloc` 由 `set_fault_plan`／`clear_fault_plan` 設定 Core 層的 test-only bridge，供 E0-U-MAT-10 (c)，見 WP-B1） |
 | Required tests | E0-I-COVER-01～03（Direct）、E0-I-AFF-01、E0-I-AFF-03（Direct）、E0-S-SHUT-02～03、E0-S-SHUT-06～07（Direct）、E0-S-BUSY-01～02（Direct）；worker 啟動 helper 的單元測試 |
 | Acceptance | **最先交付**：解鎖 A3 的整合測試、M2 垂直切片，以及 C2b 與 C3 的平行開發 |
 | Teaching | 能說明前置檢查的順序與理由 |
@@ -317,7 +337,7 @@ python3 -B scripts/check_responsibilities.py --render
 | `src/core/status.cpp` | A | B | WP-0 | - |
 | `src/core/stub_hook.hpp` | A | B | WP-0 | M1 addition (internal) |
 | `src/core/trace.*` | A | C | WP-0 | M1 addition (CPULP_TRACE, 05 §6) |
-| `src/core/compute_job.cpp` | A | B;C | WP-0 | M1 addition: validate_job TU (placement pending A's confirmation) |
+| `src/core/compute_job.cpp` | A | B;C | WP-0 | validate_job: A completes it before WP-C2a integration (WORK_PACKAGES §4) |
 | `src/core/matrix.cpp` | B | A | WP-B1 | - |
 | `src/core/partition.cpp` | B | A | WP-B2 | - |
 | `src/kernels/fp32_region.cpp` | B | A | WP-B3 | - |
@@ -340,7 +360,7 @@ python3 -B scripts/check_responsibilities.py --render
 | `tests/unit/matrix_*` | B | A | WP-B1 | - |
 | `tests/unit/partition_*` | B | A | WP-B2 | - |
 | `tests/unit/kernel_fp32_*` | B | A | WP-B3 | - |
-| `tests/unit/quant_*` | A | B | WP-A1 | - |
+| `tests/unit/quant_*` | A | B | WP-A1;WP-A3 | E0-U-Q-11 (prepare_w8a8_weights) is accepted with WP-A3 |
 | `tests/unit/kernel_i8_*` | A | B | WP-A2 | - |
 | `tests/unit/reference_fp64_*` | A | B | WP-A4 | - |
 | `tests/unit/reference_*` | B | A | WP-B4 | - |

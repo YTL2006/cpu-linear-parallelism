@@ -24,7 +24,7 @@ src/*/CMakeLists.txt	A	C	WP-0	per-module build files (M1 addition)
 src/core/status.cpp	A	B	WP-0	-
 src/core/stub_hook.hpp	A	B	WP-0	M1 addition (internal)
 src/core/trace.*	A	C	WP-0	M1 addition (CPULP_TRACE, 05 §6)
-src/core/compute_job.cpp	A	B;C	WP-0	M1 addition: validate_job TU (placement pending A's confirmation)
+src/core/compute_job.cpp	A	B;C	WP-0	validate_job: A completes it before WP-C2a integration (WORK_PACKAGES §4)
 src/core/matrix.cpp	B	A	WP-B1	-
 src/core/partition.cpp	B	A	WP-B2	-
 src/kernels/fp32_region.cpp	B	A	WP-B3	-
@@ -47,7 +47,7 @@ tests/reference/*	B	A	WP-B4	-
 tests/unit/matrix_*	B	A	WP-B1	-
 tests/unit/partition_*	B	A	WP-B2	-
 tests/unit/kernel_fp32_*	B	A	WP-B3	-
-tests/unit/quant_*	A	B	WP-A1	-
+tests/unit/quant_*	A	B	WP-A1;WP-A3	E0-U-Q-11 (prepare_w8a8_weights) is accepted with WP-A3
 tests/unit/kernel_i8_*	A	B	WP-A2	-
 tests/unit/reference_fp64_*	A	B	WP-A4	-
 tests/unit/reference_*	B	A	WP-B4	-

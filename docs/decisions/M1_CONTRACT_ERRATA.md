@@ -2,8 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | **PROPOSED — pending lead approval**. Not part of `contract-v1.0` until the lead accepts it |
-| Date | 2026-11-09 |
+| Status | **ACCEPTED for starter development** by the project lead (2026-11-13, Phase 1 lead review decision `PP_Phase1_Lead_Review_Decision.md`, outside the repo). `contract-v1.0` is not frozen yet; C1–C3 become part of it only at the freeze |
+| Approval scope | The lead approved the C1–C3 rules below as currently written and implemented in the Starter. This approval does not verify the wording against `PP_M0A_R1_1_Freeze_Review.md`: that file is still missing, so the provenance caveat in the "Source of C1–C3" row still applies |
+| Date | 2026-11-09 (written); 2026-11-13 (accepted for starter development) |
 | Base | R1.1 planning set (`/home/meizz/pp-final/m0a-design/`, SHA-256 in `TRANSCRIPTION_SHA256.tsv`) |
 | Source of C1–C3 | The task brief names three items from `PP_M0A_R1_1_Freeze_Review.md`: "external E0 case-result path, candidate-scoped stub scan, E0 per-case source identity". **That file was not present in the workspace**, so the wording below is derived from the R1.1 documents and the brief only (UNVERIFIED against the freeze review) |
 | Scope | Clarifies conflicts between existing sections. No architecture change, no numerical formula, timing scope, 164/18 matrix, ownership or dependency change |
