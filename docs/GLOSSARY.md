@@ -70,12 +70,13 @@
 | WP-B5 | 分析核心＋RQ1 | B |
 | WP-C1 | Affinity＋CallerPlacement | C |
 | WP-C2a | Executor 基底＋Direct＋Empty Job | C |
-| WP-C2b | Spawn/Join Executor | C |
+| WP-C2b | Spawn/Join Executor（代號保留；C 審查） | A |
 | WP-C3 | Persistent Blocking Pool | C |
 | WP-C4 | Runtime 壓力與失敗注入測試 | C |
 | WP-C5 | E2a Sequence Driver＋RQ2 | C |
 
-詳細條件：[process/WORK_PACKAGES.md](process/WORK_PACKAGES.md)。
+WP 代號是工作內容的歷史編號，**不是**永久的人員指派；目前的主要實作者以 [MODULE_RESPONSIBILITIES.tsv](MODULE_RESPONSIBILITIES.tsv) 為準（例：WP-C2b 原屬 C，2026-11-14 起由 A 實作）。
+詳細條件：[process/WORK_PACKAGES.md](process/WORK_PACKAGES.md)；各人的作業說明：[team/README.md](team/README.md)。
 
 ## 4. 規劃文件編號（契約內文使用）
 

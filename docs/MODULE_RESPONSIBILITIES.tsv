@@ -32,7 +32,7 @@ src/kernels/i8_region.cpp	A	B	WP-A2	-
 src/quant/quantization.cpp	A	B	WP-A1	-
 src/operator/linear_operator.cpp	A	C	WP-A3	-
 src/runtime/affinity_linux.cpp	C	A	WP-C1	-
-src/runtime/spawn.cpp	C	A	WP-C2b	-
+src/runtime/spawn.cpp	A	C	WP-C2b	Spawn/Join moved from C to A (2026-11-14); uses C's worker_start helper (WP-C2a), which stays with C
 src/runtime/pool.cpp	C	A;B	WP-C3	-
 src/runtime/*	C	A	WP-C2a	executor.cpp, executor_impl.hpp (M1 addition), worker_start.*, direct.cpp, empty_job.cpp, fault_injection.*
 src/bench/sequence.*	C	A	WP-C5	-
@@ -58,8 +58,8 @@ tests/unit/raw_*	A	B	WP-0	-
 tests/unit/sha256_*	A	B	WP-0	M1 addition (E0-U-SHA-01)
 tests/unit/compute_job_*	A	B;C	WP-0;WP-B3;WP-A2;WP-C2a	M1 addition: E0-U-JOB cases span the B3/A2/C2a factories
 tests/integration/operator_*	A	C	WP-A3	-
-tests/integration/executor_*	C	A	WP-C2a;WP-C2b;WP-C3	-
-tests/integration/spawn_*	C	A	WP-C2b	-
+tests/integration/executor_*	C	A	WP-C2a;WP-C2b;WP-C3	shared cross-executor cases (incl. their Spawn variants) stay with C
+tests/integration/spawn_*	A	C	WP-C2b	spawn_test.cpp: E0-I-AFF-02, E0-S-REPEAT-02, E0-S-FAULT-03
 tests/integration/pool_*	C	A	WP-C3	-
 tests/integration/scope_*	A	C	WP-0;WP-A3;WP-C5	-
 tests/integration/release_*	A	C	WP-0;WP-C5	M1 addition (E0-I-REL-01/02)

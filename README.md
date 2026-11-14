@@ -23,7 +23,7 @@ NYCU Parallel Programming（Fall 2026）三人期末專題。我們以 C++17 + P
 | 部分 | 狀態 |
 |---|---|
 | Public API 宣告、CMake／CTest、benchmark runner 管線、實驗配置、E0 測試框架 | ✅ 可用 |
-| Matrix／Partition／FP32 kernel（B）、Affinity／Executors（C）、Quantization／INT8 kernel／Operator（A） | ⬜ stub（呼叫時回傳 `kNotImplemented` 或以 exit 77 結束） |
+| Matrix／Partition／FP32 kernel（B）、Affinity／Executor 基底／Direct／Pool（C）、Quantization／INT8 kernel／Operator／Spawn（A） | ⬜ stub（呼叫時回傳 `kNotImplemented` 或以 exit 77 結束） |
 | `ctest --preset dev-debug` | 134 tests：33 PASS（Starter 自己的 E0 cases 與 `SUPPORT-*`）、101 **NOT_RUN**（CTest 顯示 *Skipped*） |
 | Genuine E0 gate | **FAIL**（預期：仍有 stub 與 NOT_RUN） |
 | Formal benchmark | 尚未就緒；沒有任何正式量測資料 |
@@ -67,17 +67,20 @@ MatrixView ──► PartitionPlan（Region 0..P-1）──► ComputeJob（Regi
 
 | 成員 | 研究問題 | 負責模組（主要實作者） | 第一個要讀的檔案 |
 |---|---|---|---|
-| **A** | RQ3 | W8A8 Quantization（WP-A1）、INT8 Region Kernel（WP-A2）、Operator 整合（WP-A3）、FP64 Reference（WP-A4）；共用基礎設施（WP-0）與契約／整合協調 | `include/cpulp/quantization.hpp` → `src/quant/quantization.cpp` |
+| **A** | RQ3 | W8A8 Quantization（WP-A1）、INT8 Region Kernel（WP-A2）、Operator 整合（WP-A3）、FP64 Reference（WP-A4）、RQ3 分析（WP-A5）、Spawn/Join Executor（WP-C2b；C 審查）；共用基礎設施（WP-0）與契約／整合協調 | `include/cpulp/quantization.hpp` → `src/quant/quantization.cpp` |
 | **B** | RQ1 | Matrix and Views（WP-B1）、Partition Planner（WP-B2）、FP32 Region Kernel（WP-B3）、獨立 Oracles（WP-B4）、分析核心（WP-B5） | `include/cpulp/matrix.hpp` → `src/core/matrix.cpp` |
-| **C** | RQ2 | Affinity + CallerPlacement（WP-C1）、Executor 基底 + Direct（WP-C2a）、Spawn/Join（WP-C2b）、Persistent Pool（WP-C3）、Runtime 壓力測試（WP-C4）、E2a Sequence（WP-C5） | `include/cpulp/executor.hpp` → `src/runtime/direct.cpp` |
+| **C** | RQ2 | Affinity + CallerPlacement（WP-C1）、Executor 基底 + Direct + worker 啟動 helper（WP-C2a）、Persistent Pool（WP-C3）、Runtime 壓力測試與跨 Executor 整合測試（WP-C4）、E2a Sequence（WP-C5）；審查 A 的 Spawn | `include/cpulp/executor.hpp` → `src/runtime/direct.cpp` |
 
-每個 WP 由另一位成員審查。檔案層級的對應以 [`docs/MODULE_RESPONSIBILITIES.tsv`](docs/MODULE_RESPONSIBILITIES.tsv) 為準，
+每個 WP 由另一位成員審查。WP 代號（例如 WP-C2b）是工作內容的歷史編號，不是永久的人員指派。
+**每位成員的作業說明（homework-style spec）：[docs/team/README.md](docs/team/README.md)**，以及 [A](docs/team/A_SPEC.md)、[B](docs/team/B_SPEC.md)、[C](docs/team/C_SPEC.md)。
+檔案層級的對應以 [`docs/MODULE_RESPONSIBILITIES.tsv`](docs/MODULE_RESPONSIBILITIES.tsv) 為準，
 可用 `python3 -B scripts/check_responsibilities.py --render` 列出；協作流程見 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 文件導覽
 
 | 我想… | 讀這份 |
 |---|---|
+| 知道自己要做什麼（A／B／C 作業說明） | [docs/team/README.md](docs/team/README.md) |
 | 開始寫程式 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) |
 | 理解程式架構 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | 理解實驗與 RQ | [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) |

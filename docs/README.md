@@ -4,6 +4,7 @@
 
 ## 我要開始寫程式
 
+0. [team/README.md](team/README.md)：三人共用的專題導讀，以及各自的作業說明 [A_SPEC.md](team/A_SPEC.md)、[B_SPEC.md](team/B_SPEC.md)、[C_SPEC.md](team/C_SPEC.md)（第一個檔案、第一個函式、第一個 test）。
 1. [GETTING_STARTED.md](GETTING_STARTED.md)：環境、build、看懂測試結果、只跑自己模組的 tests、示範實作路徑（A／B／C 各一條）。
 2. 自己模組的 header（`include/cpulp/*.hpp`）與 [contracts/API.md](contracts/API.md) 對應章節。
 3. 自己的工作包條件：[process/WORK_PACKAGES.md](process/WORK_PACKAGES.md)。
@@ -29,6 +30,7 @@
 
 契約內文保留設計階段的寫法：以 `02`、`05` 之類的編號互相引用（對照表見 [GLOSSARY.md §4](GLOSSARY.md)），
 並以「Owner：B」標示模組的主要實作者。契約內容以這四份文件為準，修改需走 CCR。
+人員分工以 [MODULE_RESPONSIBILITIES.tsv](MODULE_RESPONSIBILITIES.tsv) 為準：Executor 基底／Direct／Pool 由 C 實作；Spawn/Join（WP-C2b）自 2026-11-14 起由 A 實作、C 審查。
 
 **規則互相衝突時，依下列順序判斷：**
 

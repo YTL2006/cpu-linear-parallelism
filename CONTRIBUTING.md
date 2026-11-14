@@ -14,11 +14,15 @@
 
 | 成員 | 研究問題 | 工作包（主要實作者） | 主要檔案 | 主要 Reviewer |
 |---|---|---|---|---|
-| A | RQ3 | W8A8 Quantization（WP-A1）、INT8 Region Kernel（WP-A2）、Operator 整合（WP-A3）、FP64 Reference（WP-A4）、RQ3 分析（WP-A5）、共用基礎設施（WP-0） | `src/quant/`、`src/kernels/i8_region.cpp`、`src/operator/`、`tests/reference/fp64_gemm.*`、`analysis/rq3/` | B（A3 為 C） |
+| A | RQ3 | W8A8 Quantization（WP-A1）、INT8 Region Kernel（WP-A2）、Operator 整合（WP-A3）、FP64 Reference（WP-A4）、RQ3 分析（WP-A5）、Spawn/Join Executor（WP-C2b）、共用基礎設施（WP-0） | `src/quant/`、`src/kernels/i8_region.cpp`、`src/operator/`、`tests/reference/fp64_gemm.*`、`analysis/rq3/`、`src/runtime/spawn.cpp`、`tests/integration/spawn_test.cpp` | B（A3、WP-C2b 為 C） |
 | B | RQ1 | Matrix and Views（WP-B1）、Partition Planner（WP-B2）、FP32 Region Kernel（WP-B3）、獨立 Oracles（WP-B4）、分析核心＋RQ1（WP-B5） | `src/core/matrix.cpp`、`partition.cpp`、`src/kernels/fp32_region.cpp`、`tests/reference/{int64_gemm,quant_reference,fp32_tolerance}.*`、`analysis/{common,rq1}/` | A（B5 為 C） |
-| C | RQ2 | Affinity＋CallerPlacement（WP-C1）、Executor 基底＋Direct（WP-C2a）、Spawn/Join（WP-C2b）、Persistent Pool（WP-C3）、Runtime 壓力測試（WP-C4）、E2a Sequence＋RQ2（WP-C5） | `src/runtime/`、`src/bench/sequence.*`、`tests/stress/`、`analysis/rq2/` | A（Pool 另加 B；RQ2 分析為 B） |
+| C | RQ2 | Affinity＋CallerPlacement（WP-C1）、Executor 基底＋Direct＋worker 啟動 helper＋fault hooks（WP-C2a）、Persistent Pool（WP-C3）、Runtime 壓力測試與跨 Executor 整合測試（WP-C4）、E2a Sequence＋RQ2（WP-C5）；審查 A 的 Spawn（WP-C2b） | `src/runtime/`（`spawn.cpp` 除外）、`src/bench/sequence.*`、`tests/integration/executor_*`、`tests/stress/`、`analysis/rq2/` | A（Pool 另加 B；RQ2 分析為 B） |
 
 每個 WP 的對應測試檔也屬於同一位主要實作者（例如 `tests/unit/matrix_*` 屬 WP-B1）。
+
+- WP 代號是工作內容的歷史編號，不是永久的人員指派。例：Spawn/Join Executor 保留代號 WP-C2b，2026-11-14 起主要實作者是 A、reviewer 是 C；C 保留 worker 啟動 helper（WP-C2a）、Pool 與跨 Executor 的共用 tests。
+- 成員之間可以互相諮詢，但每一份實作與每一次審查都只有一位負責人（TSV 的 `implementer`／`reviewer`）。
+- 各人的作業說明：[docs/team/](docs/team/README.md)。
 
 **檔案層級的權威來源是 [`docs/MODULE_RESPONSIBILITIES.tsv`](docs/MODULE_RESPONSIBILITIES.tsv)**（欄位：`pattern`、`implementer`、`reviewer`、`wp`、`note`；第一個符合的 pattern 生效）。
 列出完整表格：

@@ -4,13 +4,15 @@
 
 | 我是 | 依序要做的工作包 | 第一個檔案 | 先跑的 tests |
 |---|---|---|---|
-| A | Quantization（WP-A1）、FP64 Reference（WP-A4）→ INT8 Region Kernel（WP-A2）→ Operator 整合（WP-A3）→ RQ3 分析（WP-A5） | `src/quant/quantization.cpp` | `ctest --preset dev-debug -R '^E0-U-(Q|DQ)-'` |
+| A | Quantization（WP-A1）、FP64 Reference（WP-A4）→ INT8 Region Kernel（WP-A2）→ Operator 整合（WP-A3）→ RQ3 分析（WP-A5）；WP-C2a 可用後：Spawn/Join Executor（WP-C2b，C 審查） | `src/quant/quantization.cpp` | `ctest --preset dev-debug -R '^E0-U-(Q|DQ)-'` |
 | B | Matrix and Views（WP-B1）→ Partition Planner（WP-B2）→ FP32 Region Kernel（WP-B3）；平行：獨立 Oracles（WP-B4）；之後分析核心＋RQ1（WP-B5） | `src/core/matrix.cpp` | `ctest --preset dev-debug -R '^E0-U-MAT-'` |
-| C | Affinity＋CallerPlacement（WP-C1）→ Executor 基底＋Direct（WP-C2a）→ Persistent Pool（WP-C3）與 Spawn/Join（WP-C2b）平行 → 壓力測試（WP-C4）→ E2a＋RQ2（WP-C5） | `src/runtime/affinity_linux.cpp`、`src/runtime/direct.cpp` | `ctest --preset dev-debug -R '^E0-U-AFF-'` |
+| C | Affinity＋CallerPlacement（WP-C1）→ Executor 基底＋Direct（WP-C2a）→ Persistent Pool（WP-C3）→ 壓力測試與跨 Executor 整合（WP-C4）→ E2a＋RQ2（WP-C5）；審查 A 的 Spawn/Join（WP-C2b） | `src/runtime/affinity_linux.cpp`、`src/runtime/direct.cpp` | `ctest --preset dev-debug -R '^E0-U-AFF-'` |
 
 **目前狀態**：共用基礎設施（WP-0）已完成並整合為開發版 Starter；其餘工作包尚未開始（對應函式都是 stub，tests 為 NOT_RUN）。
 每個 WP 的「Exact files」「Required tests」「Acceptance」是合併前的檢查依據；檔案層級的權威對應在 `docs/MODULE_RESPONSIBILITIES.tsv`（§7）。
-入門與測試指令見 [`../GETTING_STARTED.md`](../GETTING_STARTED.md)，協作流程見 [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md)。
+入門與測試指令見 [`../GETTING_STARTED.md`](../GETTING_STARTED.md)，協作流程見 [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md)；給每位成員的作業說明見 [`../team/README.md`](../team/README.md)。
+
+**WP 代號不是永久的人員指派**。2026-11-14 的分工調整把 Spawn/Join Executor 從 C 移給 A，代號仍為 WP-C2b（避免全域改名）；本文件中 WP-C2b 的內容、相依與驗收條件都不變，只有主要實作者（A）與 reviewer（C）改變。
 
 文中 `02`、`03`… 是規劃文件編號（`02` = `docs/contracts/API.md`，對照見 `docs/GLOSSARY.md` §4）；「P」指課程 Proposal。
 
@@ -24,7 +26,7 @@
 
 ## 1. 原則
 
-1. **分工**：A＝W8A8／RQ3（另負責共用基礎設施與整合協調）；B＝FP32 kernel／partition／RQ1；C＝Pthreads runtime／RQ2。這取代 PL `team_project_brief.md` 的舊 A–E 工作包（`08` C-03）。
+1. **分工**：A＝W8A8／RQ3（另負責共用基礎設施與整合協調，以及 Spawn/Join Executor WP-C2b）；B＝FP32 kernel／partition／RQ1；C＝Pthreads runtime（affinity、executor 基底、Direct、Pool、壓力測試）／RQ2。這取代 PL `team_project_brief.md` 的舊 A–E 工作包（`08` C-03）。
 2. **A 親自實作 W8A8 核心**：量化、INT8 kernel、dequantization、operator 整合，本設計只給介面與數值契約。
 3. **Oracle 由非主要實作者撰寫**：FP64 reference（A 寫，給 B 用）；INT64 reference、參考量化器、容差工具（B 寫，給 A 用）。
 4. **每個 WP 都要有實質程式工作**，並由另一位成員 review。
@@ -53,6 +55,7 @@
 2. 分析共用核心（session median、paired ratio、bootstrap、5% 分類）由 **B** 負責（WP-B5），C 與 A 的 RQ 分析直接使用。
 3. 調整後 C 約 47–68 小時，仍是最重，但 C 的工作集中在 RQ2 本身。若進度落後，第一個可移出的是 **E0-S-FAULT 測試中的 restore 注入與 Spawn 注入**（改由 A 撰寫測試、C 實作 hook），其次是 **WP-C2b Spawn**（由 B 使用 C2a 的 worker 啟動 helper 實作；R1 拆分後它與 Pool 互不依賴，可以交給別人）。這兩個退路寫在 `09` §5。
 4. （已完成）WP-0 已整合為開發版 Starter，A 已逐檔審查。
+5. （2026-11-14 採用）第 3 點的第二個退路已提前採用，但改為由 **A**（而非 B）實作 WP-C2b Spawn，C 審查。粗估因此變為 A 約 56–79 小時、C 約 41–59 小時（只是把 C2b 的 6–9 小時從 C 移到 A，仍是 UNVERIFIED 粗估；這不是量化的平衡，A 刻意承擔較多）。C 的 Pool 與失敗清理仍是全專題最難、最獨立的同步工程。Spawn 的三個專屬 E0 cases（E0-I-AFF-02、E0-S-REPEAT-02、E0-S-FAULT-03）隨之移到 `tests/integration/spawn_test.cpp`，registry 的 `owner` 欄改為 A；其他 runtime 與跨 Executor 的 cases 仍屬 C。
 
 ---
 
@@ -73,7 +76,7 @@
 
 ---
 
-## 4. Member A — W8A8 / Operator / RQ3
+## 4. Member A — W8A8 / Operator / RQ3 / Spawn
 
 ### Quantization（WP-A1）
 
@@ -149,6 +152,20 @@
 | Required tests | 以合成資料（標 `synthetic_fixture`）驗證公式：已知 $A$ 時能回推；$B_C$ 跨 0 時正確標 `undefined/unstable` |
 | Acceptance | 報告表格可由 raw 重建；B 審閱 |
 | Contribution | RQ3 的答案 |
+
+### Spawn/Join Executor（WP-C2b；primary implementer A，reviewer C）
+
+> 2026-11-14 起由 A 實作、C 審查（代號保留）。worker 啟動 helper（`src/runtime/worker_start.*`）、executor 基底（`executor.cpp`）、fault hooks 與 Pool 仍屬 C（WP-C2a／C3）；A 不修改它們，需要改 helper 介面時向 C 提出。完整作業說明見 [`../team/A_SPEC.md`](../team/A_SPEC.md)。
+
+| 欄位 | 內容 |
+|---|---|
+| Prerequisites | WP-C2a |
+| Exact files | `src/runtime/spawn.cpp`；`tests/integration/spawn_*.cpp` |
+| Required implementation | 每次 `run()`：以 helper 建立 `active_p-1` 個 threads（thread r 負責 region r）→ `spawn_start_barrier_v1` → caller region 0 → join；失敗清理（abort、喚醒、join 全部） |
+| Required tests | **A 自己撰寫**（`tests/integration/spawn_test.cpp`）：E0-I-AFF-02、E0-S-REPEAT-02、E0-S-FAULT-03。**C 撰寫、Spawn 部分由 A 的實作通過**（`executor_test.cpp`，共用 ID）：E0-I-COVER-01～04、E0-I-M1-01、E0-I-AFF-03～04（Spawn）。共用 ID 要等所有 executor 都完成才可能整個 PASS（§1 第 7 條） |
+| Acceptance | 上列在 `dev-debug`、`dev-asan` PASS；C 審查通過 |
+| Teaching | 能畫出 Spawn 一次呼叫的時間線，並說明失敗時如何保證每個已建 thread 都被 join |
+| Contribution | Spawn runtime |
 
 ---
 
@@ -236,9 +253,9 @@
 〔R1, F14〕r0 把 Pool 排在「Spawn 全部完成」之後，使 Pool（最難、最長）被不必要地延後。R1 把 runtime 拆成**共同基礎 → 兩條平行分支**：
 
 ```
-WP-C1 → WP-C2a（executor 基底 + worker 啟動 helper + Direct + empty job）
-                 ├─► WP-C2b Spawn/Join
-                 └─► WP-C3  Persistent Pool      （兩者平行；Pool 不等待 Spawn）
+WP-C1 → WP-C2a（executor 基底 + worker 啟動 helper + Direct + empty job）       [C]
+                 ├─► WP-C2b Spawn/Join                                       [A 實作；C 審查]
+                 └─► WP-C3  Persistent Pool      （兩者平行；Pool 不等待 Spawn） [C]
 ```
 
 ### Executor Base + Direct + Empty Job（WP-C2a）
@@ -256,15 +273,7 @@ WP-C1 → WP-C2a（executor 基底 + worker 啟動 helper + Direct + empty job�
 
 ### Spawn/Join（WP-C2b）
 
-| 欄位 | 內容 |
-|---|---|
-| Prerequisites | WP-C2a |
-| Exact files | `src/runtime/spawn.cpp`；`tests/integration/spawn_*.cpp` |
-| Required implementation | 每次 `run()`：以 helper 建立 `active_p-1` 個 threads（thread r 負責 region r）→ `spawn_start_barrier_v1` → caller region 0 → join；失敗清理（abort、喚醒、join 全部） |
-| Required tests | E0-I-COVER-01～04、E0-I-M1-01、E0-I-AFF-02～04（Spawn）、E0-S-REPEAT-02、E0-S-FAULT-03 |
-| Acceptance | 上列在 `dev-debug`、`dev-asan` PASS |
-| Teaching | 能畫出 Spawn 一次呼叫的時間線，並說明失敗時如何保證每個已建 thread 都被 join |
-| Contribution | Spawn runtime |
+2026-11-14 起由 A 實作、C 審查；工作內容與驗收條件見 §4「Spawn/Join Executor（WP-C2b；primary implementer A，reviewer C）」。C 保留它依賴的 worker 啟動 helper（WP-C2a）與共用的跨 executor tests（WP-C4）。
 
 ### Persistent Blocking Pool（WP-C3）
 
@@ -284,7 +293,7 @@ WP-C1 → WP-C2a（executor 基底 + worker 啟動 helper + Direct + empty job�
 |---|---|
 | Prerequisites | WP-C2a；各測試隨 WP-C2b、WP-C3 完成而啟用 |
 | Exact files | `tests/stress/*` |
-| Required tests | E0-S-REPEAT-01～02、E0-S-UAR-01、E0-S-FAULT-01～06、E0-S-SHUT-01～07、E0-S-BUSY-01～02、E0-S-TSAN-01 |
+| Required tests | E0-S-REPEAT-01、E0-S-UAR-01、E0-S-FAULT-01～02、E0-S-FAULT-04～06、E0-S-SHUT-01～07、E0-S-BUSY-01～02、E0-S-TSAN-01。〔2026-11-14〕E0-S-REPEAT-02 與 E0-S-FAULT-03 是 Spawn 專屬，已移到 WP-C2b（A，`tests/integration/spawn_test.cpp`；registry label 仍為 `stress`），C 審查；SHUT／BUSY 等 cases 的 Spawn 參數組仍由 C 撰寫 |
 | Acceptance | 在 `dev-debug`、`dev-asan` PASS；`dev-tsan` PASS 或依 `05` §7.3 waiver |
 | Contribution | Runtime 正確性證據 |
 
@@ -345,7 +354,7 @@ python3 -B scripts/check_responsibilities.py --render
 | `src/quant/quantization.cpp` | A | B | WP-A1 | - |
 | `src/operator/linear_operator.cpp` | A | C | WP-A3 | - |
 | `src/runtime/affinity_linux.cpp` | C | A | WP-C1 | - |
-| `src/runtime/spawn.cpp` | C | A | WP-C2b | - |
+| `src/runtime/spawn.cpp` | A | C | WP-C2b | Spawn/Join moved from C to A (2026-11-14); uses C's worker_start helper (WP-C2a), which stays with C |
 | `src/runtime/pool.cpp` | C | A;B | WP-C3 | - |
 | `src/runtime/*` | C | A | WP-C2a | executor.cpp, executor_impl.hpp (M1 addition), worker_start.*, direct.cpp, empty_job.cpp, fault_injection.* |
 | `src/bench/sequence.*` | C | A | WP-C5 | - |
@@ -371,8 +380,8 @@ python3 -B scripts/check_responsibilities.py --render
 | `tests/unit/sha256_*` | A | B | WP-0 | M1 addition (E0-U-SHA-01) |
 | `tests/unit/compute_job_*` | A | B;C | WP-0;WP-B3;WP-A2;WP-C2a | M1 addition: E0-U-JOB cases span the B3/A2/C2a factories |
 | `tests/integration/operator_*` | A | C | WP-A3 | - |
-| `tests/integration/executor_*` | C | A | WP-C2a;WP-C2b;WP-C3 | - |
-| `tests/integration/spawn_*` | C | A | WP-C2b | - |
+| `tests/integration/executor_*` | C | A | WP-C2a;WP-C2b;WP-C3 | shared cross-executor cases (incl. their Spawn variants) stay with C |
+| `tests/integration/spawn_*` | A | C | WP-C2b | spawn_test.cpp: E0-I-AFF-02, E0-S-REPEAT-02, E0-S-FAULT-03 |
 | `tests/integration/pool_*` | C | A | WP-C3 | - |
 | `tests/integration/scope_*` | A | C | WP-0;WP-A3;WP-C5 | - |
 | `tests/integration/release_*` | A | C | WP-0;WP-C5 | M1 addition (E0-I-REL-01/02) |

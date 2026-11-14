@@ -72,8 +72,9 @@ CTest 的「100% passed」只計算真的有執行的 tests，因此不能拿來
 | Partition Planner（WP-B2） | B | `ctest --preset dev-debug -R '^E0-U-PLAN-'` | 7 |
 | FP32 Region Kernel（WP-B3） | B | `ctest --preset dev-debug -R '^E0-U-(F32|JOB)-'` | 8 + 3 |
 | Affinity + CallerPlacement（WP-C1） | C | `ctest --preset dev-debug -R '^E0-U-AFF-'` | 7 |
-| Executors：Direct／Spawn／Pool（WP-C2a／C2b／C3） | C | `ctest --preset dev-debug -R '^E0-I-(COVER|M1|AFF)-'` | 9 |
-| Runtime stress／fault／shutdown（WP-C4） | C | `ctest --preset dev-debug -R '^E0-S-'` | 19（含 `E0-S-TSAN-01`） |
+| Executors 共用整合測試：Direct／Pool 與跨 Executor（WP-C2a／C3） | C | `ctest --preset dev-debug -R '^E0-I-(COVER|M1|AFF)-'` | 9（其中 `E0-I-AFF-02` 屬 A 的 Spawn） |
+| Runtime stress／fault／shutdown（WP-C4） | C | `ctest --preset dev-debug -R '^E0-S-'` | 19（含 `E0-S-TSAN-01`；其中 `E0-S-REPEAT-02`、`E0-S-FAULT-03` 屬 A 的 Spawn） |
+| Spawn/Join Executor（WP-C2b，C 審查） | A | `ctest --preset dev-debug -R '^E0-(I-AFF-02|S-REPEAT-02|S-FAULT-03)$'` | 3 |
 | Quantization（WP-A1） | A | `ctest --preset dev-debug -R '^E0-U-(Q|DQ)-'` | 15 |
 | INT8 Region Kernel（WP-A2） | A | `ctest --preset dev-debug -R '^E0-U-I8-'` | 6 |
 | Operator 整合（WP-A3） | A | `ctest --preset dev-debug -R '^E0-I-OP'` | 11 |
@@ -107,7 +108,7 @@ build/dev-debug/bin/tests/matrix_test --case E0-U-MAT-01 --variant dev-debug
 
 1. 讀 [ARCHITECTURE.md §3](ARCHITECTURE.md) 了解 Executor lifecycle（acquire → start → run → stop → release）與「caller 做 region 0」。
 2. 讀 `include/cpulp/executor.hpp` 與 `include/cpulp/affinity.hpp`，精確規則在 [contracts/API.md](contracts/API.md) C4.1–C4.2。
-3. 依序實作 `src/runtime/affinity_linux.cpp`（WP-C1）→ `executor.cpp`、`worker_start.cpp`、`direct.cpp`、`empty_job.cpp`（WP-C2a）→ `pool.cpp`（WP-C3）與 `spawn.cpp`（WP-C2b，可平行）。
+3. 依序實作 `src/runtime/affinity_linux.cpp`（WP-C1）→ `executor.cpp`、`worker_start.cpp`、`direct.cpp`、`empty_job.cpp`（WP-C2a）→ `pool.cpp`（WP-C3）。`spawn.cpp`（WP-C2b）由 A 實作、C 審查；C 要先讓 `worker_start` helper 的介面穩定，A 才能開始。
 4. 不必等任何 kernel：用 `tests/support/probe_job.hpp` 的 ProbeJob 記錄每個 region 由哪個 thread、哪顆 CPU 執行。
 5. `ctest --preset dev-debug -R '^E0-U-AFF-'`、`-R '^E0-I-(COVER|M1|AFF)-'`、`-R '^E0-S-'`；Pool 另外跑 `dev-asan` 與 `dev-tsan`（見 §6）。
 6. Pool 合併前需附 `docs/process/pool_sync_note.md`（同步設計說明，要求見 [process/WORK_PACKAGES.md](process/WORK_PACKAGES.md) WP-C3）。
@@ -118,6 +119,9 @@ build/dev-debug/bin/tests/matrix_test --case E0-U-MAT-01 --variant dev-debug
 2. 讀 `include/cpulp/quantization.hpp`；公式與捨入規則在 [contracts/NUMERICAL.md](contracts/NUMERICAL.md) §3（例如禁止用乘倒數取代除法）。
 3. 實作 `src/quant/quantization.cpp`（WP-A1）→ `src/kernels/i8_region.cpp`（WP-A2）→ `src/operator/linear_operator.cpp`（WP-A3）；FP64 reference 在 `tests/reference/fp64_gemm.*`（WP-A4，給 B 用）。
 4. `ctest --preset dev-debug -R '^E0-U-(Q|DQ)-'`、`-R '^E0-U-I8-'`、`-R '^E0-I-OP'`。
+5. Spawn/Join（WP-C2b，C 審查）：等 C 的 WP-C2a（executor 基底、`worker_start` helper）可用後，實作 `src/runtime/spawn.cpp`，測試寫在 `tests/integration/spawn_test.cpp`（`ctest --preset dev-debug -R '^E0-(I-AFF-02|S-REPEAT-02|S-FAULT-03)$'`）。
+
+每個人的完整作業說明（API、TODO、手算範例、test 對照、teach-back 題目）在 [team/](team/README.md)。
 
 ### 寫測試時的規則
 

@@ -144,7 +144,7 @@ cpu-linear-parallelism/
 
 - B：`matrix` → `partition` → `kernel_fp32`；同時撰寫 `tests/reference/int64_gemm`、`quant_reference`、`fp32_tolerance`。
 - A：`quantization`、`kernel_i8`；同時撰寫 `tests/reference/fp64_gemm`。
-- C：`affinity`＋`CallerPlacement` → executor 基底＋`Direct` → 〔R1, F14〕`Spawn` 與 `Pool` **平行**，全程用 `tests/support` 的 **ProbeJob**（記錄實際執行的 thread 與 CPU），不需要等任何 kernel。
+- C：`affinity`＋`CallerPlacement` → executor 基底＋`Direct` → 〔R1, F14〕`Pool`；`Spawn`（WP-C2b）由 A 平行實作、C 審查。兩者全程用 `tests/support` 的 **ProbeJob**（記錄實際執行的 thread 與 CPU），不需要等任何 kernel。
 
 **必須先完成才能整合**（關鍵路徑，詳見 `09`）：
 

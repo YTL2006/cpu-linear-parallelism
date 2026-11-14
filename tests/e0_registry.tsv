@@ -81,7 +81,7 @@ E0-I-COVER-03	executor_test	E0-I-COVER-03	integration	dev-debug;dev-asan;candida
 E0-I-COVER-04	executor_test	E0-I-COVER-04	integration	dev-debug;dev-asan;candidate	no	C
 E0-I-M1-01	executor_test	E0-I-M1-01	integration	dev-debug;dev-asan;candidate	no	C
 E0-I-AFF-01	executor_test	E0-I-AFF-01	integration	dev-debug;dev-asan;candidate	no	C
-E0-I-AFF-02	executor_test	E0-I-AFF-02	integration	dev-debug;dev-asan;candidate	no	C
+E0-I-AFF-02	spawn_test	E0-I-AFF-02	integration	dev-debug;dev-asan;candidate	no	A
 E0-I-AFF-03	executor_test	E0-I-AFF-03	integration	dev-debug;dev-asan;candidate	no	C
 E0-I-AFF-04	executor_test	E0-I-AFF-04	integration	dev-debug;dev-asan;candidate	no	C
 E0-I-OPF32-01	operator_test	E0-I-OPF32-01	integration	dev-debug;dev-asan;candidate	no	A
@@ -102,11 +102,11 @@ E0-I-SCOPE-04	scope_test	E0-I-SCOPE-04	integration	trace	no	C
 E0-I-REL-01	release_test	E0-I-REL-01	integration	candidate	no	A
 E0-I-REL-02	release_test	E0-I-REL-02	integration	candidate	no	C
 E0-S-REPEAT-01	runtime_stress_test	E0-S-REPEAT-01	stress	dev-debug;dev-asan	no	C
-E0-S-REPEAT-02	runtime_stress_test	E0-S-REPEAT-02	stress	dev-debug;dev-asan	no	C
+E0-S-REPEAT-02	spawn_test	E0-S-REPEAT-02	stress	dev-debug;dev-asan	no	A
 E0-S-UAR-01	runtime_stress_test	E0-S-UAR-01	stress	dev-asan	no	C
 E0-S-FAULT-01	runtime_stress_test	E0-S-FAULT-01	stress	dev-debug;dev-asan	no	C
 E0-S-FAULT-02	runtime_stress_test	E0-S-FAULT-02	stress	dev-debug;dev-asan	no	C
-E0-S-FAULT-03	runtime_stress_test	E0-S-FAULT-03	stress	dev-debug;dev-asan	no	C
+E0-S-FAULT-03	spawn_test	E0-S-FAULT-03	stress	dev-debug;dev-asan	no	A
 E0-S-FAULT-04	runtime_stress_test	E0-S-FAULT-04	stress	dev-debug;dev-asan	no	C
 E0-S-FAULT-05	runtime_stress_test	E0-S-FAULT-05	stress	dev-debug;dev-asan	no	C
 E0-S-FAULT-06	runtime_stress_test	E0-S-FAULT-06	stress	dev-debug;dev-asan	no	C

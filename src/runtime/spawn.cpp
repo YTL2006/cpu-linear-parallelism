@@ -1,4 +1,4 @@
-// src/runtime/spawn.cpp — WP-C2b (owner C): Spawn/Join executor, spawn_start_barrier_v1.
+// src/runtime/spawn.cpp — WP-C2b (primary implementer A, reviewer C): Spawn/Join executor, spawn_start_barrier_v1.
 // SKELETON: stub.
 #include "runtime/executor_impl.hpp"
 

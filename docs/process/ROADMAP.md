@@ -9,7 +9,8 @@
 | M2 FP32 Direct 垂直切片 | 尚未開始：B1、B2、B3、A4、C1、C2a 是下一步 |
 | M3–M7 | 尚未開始 |
 
-下方 §1 的日期寫於設計階段（2026-11-08），之後尚未重新排程；實際日期以團隊最新討論為準。
+下方 §1 的日期寫於設計階段（2026-11-08），是**歷史規劃**，不是承諾；部分日期已經過去，之後尚未重新排程，實際日期以團隊最新討論為準。
+〔2026-11-14 分工調整〕Spawn/Join（代號仍為 WP-C2b）改由 A 實作、C 審查；C 保留 WP-C2a、Pool、壓力測試、E2a 與 RQ2。相依關係不變。
 相依關係（§2）與「先做 FP32 Direct 垂直切片、Pool 是關鍵路徑」的原則仍然適用。
 各工作包的內容見 [WORK_PACKAGES.md](WORK_PACKAGES.md)；文中 `06`、`07`、`08` 等規劃編號的對照見 `docs/GLOSSARY.md` §4。
 
@@ -23,12 +24,12 @@
 
 ## 1. 里程碑
 
-| Milestone | 日期（2026） | 內容 | Exit criteria |
+| Milestone | 日期（2026，設計階段規劃；歷史） | 內容 | Exit criteria |
 |---|---|---|---|
 | **M0 Contract Review & Freeze** | 11/09–11/10 | 三人審閱 `00`–`09`；決定 `08` §2 的 D-xx；處理 C-01～C-12 | `08` §6 Checklist 全部勾選；契約升為 v1.0 |
 | **M1 Executable Skeleton**（WP-0） | 11/10–11/12 | A 建立共用 Starter skeleton 並逐檔審查，手動 commit／push | 見 §3 |
-| **M2 FP32 Direct 垂直切片** | 11/12–11/16 | B1、B2、B3、A4、C1、C2a（executor 基底＋Direct）；同時平行開始 A1、B4，以及〔R1〕C2b Spawn 與 C3 Pool | 見 §4 |
-| **M3 功能完成** | 11/16–11/21 | C2b Spawn、C3 Pool（兩者平行）、A2、A3、C4、C5；WP-B5 的分析核心以合成資料完成 | 開發機上 E0 的 unit、integration、stress 全部 PASS（`dev-debug`、`dev-asan`）；TSan PASS 或依 `05` §7.3 處理 |
+| **M2 FP32 Direct 垂直切片** | 11/12–11/16 | B1、B2、B3、A4、C1、C2a（executor 基底＋Direct）；同時平行開始 A1、B4，以及〔R1〕C2b Spawn（A）與 C3 Pool（C） | 見 §4 |
+| **M3 功能完成** | 11/16–11/21 | C2b Spawn（A）、C3 Pool（C）（兩者平行）、A2、A3、C4、C5；WP-B5 的分析核心以合成資料完成 | 開發機上 E0 的 unit、integration、stress 全部 PASS（`dev-debug`、`dev-asan`）；TSan PASS 或依 `05` §7.3 處理 |
 | **M4 平台凍結 + E0 Gate + Pilot** | 11/18–11/24 | 11/18 前完成平台 inventory；**11/21 前決定 reference platform**（DF-01～DF-03）；凍結 Pool 的 `sync_impl_id`（DF-05）；組成 E0 evidence group，並以 formal candidate 在平台上跑 E0-I-REL-01／02；pilot 只估時間預算與穩定性 | `e0_report.json` 的 gate = `PASS`（或僅含 TSan waiver 的 `PASS_WITH_WAIVERS`）；`source_rev`、candidate 的 `build_variant_id` 與 `binary_sha256`、矩陣 hash 寫入 CHANGELOG；pilot summary 完成且**沒有**修改任何門檻 |
 | **M5 Formal Campaign** | 11/25–12/06 | 6 個 replicates（主矩陣 9 processes ＋ 1 diagnostic process）、6 個 E2a blocks；至少 3 個不同日期，三人輪值執行 | Raw、manifest、placement 全部通過 `validate_raw.py`；缺測依 P §4.5 標記 |
 | **M6 Analysis** | 12/04–12/16 | WP-B5（RQ1）、WP-C5（RQ2）、WP-A5（RQ3）；交叉審閱 | 每個主要對照（`04` §3.6）都有表格、session 點與敏感度 |
@@ -57,7 +58,7 @@ flowchart TB
   WP0 --> C1["WP-C1 Affinity + CallerPlacement (C)"]
   C1 --> C2D["WP-C2a Executor base + Direct (C)"]
   B2 --> C2D
-  C2D --> C2S["WP-C2b Spawn (C)"]
+  C2D --> C2S["WP-C2b Spawn (A; review C)"]
   C2D --> C3["WP-C3 Pool (C)"]
   C2S --> C4["WP-C4 Stress / fault tests (C)"]
   C3 --> C4
@@ -84,7 +85,7 @@ flowchart TB
 
 **關鍵路徑**〔R1, F14〕：WP-0 → B1 → B2 → C2a（executor 基底＋Direct）→ **C3 Pool** → C4 → E0 gate → formal。r0 把 Pool 放在 Spawn 之後，R1 改成 Spawn 與 Pool 都只依賴 C2a，**Pool 不再等待 Spawn 完成**，關鍵路徑少一整段。Pool 仍是最長的一段，因此：
 
-1. C 從 M1 第一天就用 ProbeJob 開發，不等任何 kernel；C2a 完成後先做 Pool（關鍵路徑），Spawn 可在 Pool 等待審查時進行，或依 `06` §2 退路交給 B。
+1. C 從 M1 第一天就用 ProbeJob 開發，不等任何 kernel；C2a 完成後專心做 Pool（關鍵路徑）。Spawn（WP-C2b）自 2026-11-14 起由 A 實作、C 審查，與 Pool 平行；A 需要 C2a 的 `worker_start` helper 介面先穩定。
 2. A3 先只依賴 Direct 完成整合測試，Spawn／Pool 完成後再擴充同一組測試。
 3. 平台選擇（DF-01～DF-03）與程式開發平行進行，最晚 11/21 決定。
 
@@ -116,7 +117,7 @@ flowchart TB
 | 必須完成 | WP-B1、WP-B2、WP-B3、WP-A4、WP-C1、WP-C2a（executor 基底＋Direct）、WP-A3 的 `linear_fp32` |
 | 測試 | E0-U-MAT、E0-U-PLAN、E0-U-F32、E0-U-AFF、E0-I-OPF32（Direct，含 OPF32-06）在 `dev-debug` 與 `dev-asan` PASS（E0-U-MAT-10 的注入部分依 `06` WP-B1 屬整合驗收）；E0-I-SCOPE-01 的 FP32 部分在 `trace` build 通過（只算元件檢查；W8A8 部分完成後整個 ID 才 PASS，`06` §1 第 7 條） |
 | Runner | `cpulp_bench --mode=pilot` 能對一個 q-like M=8 FP32 Direct 配置輸出 raw CSV 與 manifest，且 `validate_raw.py` 通過（**pilot 資料只用於檢查工具，不分析**） |
-| 平行進行 | WP-A1、WP-B4、WP-C3 Pool（優先）與 WP-C2b Spawn 已開始，並至少有第一批測試 PASS |
+| 平行進行 | WP-A1、WP-B4、WP-C3 Pool（C，優先）與 WP-C2b Spawn（A）已開始，並至少有第一批測試 PASS |
 
 ## 5. 進度落後時的處理順序
 
@@ -124,7 +125,7 @@ flowchart TB
 
 1. 取消所有選配 diagnostics（DF-07）。
 2. 精簡分析的附加圖表（保留 `04` §3.6 的主要對照）。
-3. 工作量退路（`06` §2）：fault injection 的 restore 與 Spawn 注入測試由 A 撰寫；WP-C2b Spawn 由 B 實作（使用 C2a 的 worker 啟動 helper）。
+3. 工作量退路（`06` §2）：WP-C2b Spawn 已於 2026-11-14 改由 A 實作（使用 C2a 的 worker 啟動 helper），Spawn 的注入測試 E0-S-FAULT-03 隨之由 A 撰寫，fault hook 仍由 C 提供。剩下的退路：fault injection 的 restore 注入測試（E0-S-FAULT-04）改由 A 撰寫、C 實作 hook。
 4. **不得**刪減 164 個主配置與 18 個 E2a cells 的定義；平台不足造成的缺測依 P §4.5 標記，不以其他配置替代。
 5. 若連 6 個 sessions 都無法完成，屬於偏離 Proposal 的決定，必須由三人共同決議、記入 CHANGELOG，並在 final report 明確說明。
 

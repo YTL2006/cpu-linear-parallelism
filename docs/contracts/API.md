@@ -430,7 +430,7 @@ class CallerPlacement {
 }  // namespace cpulp
 ```
 
-### C4.2 `executor.hpp`（Owner：C）
+### C4.2 `executor.hpp`（共用 Executor 介面：C 實作基底／Direct／Pool；A 實作 Spawn/Join）
 
 ```cpp
 #include <memory>
@@ -598,7 +598,7 @@ Created ──start(placement) 成功──► Ready ──run()* ──► Read
 | Internal sync details | mutex/condvar 數量、slot 配置、通知方式 (a)/(b) 由 C 決定（`08` DF-05），只要滿足上面的規範性語意、通過 `05` 的測試並維持 blocking policy |
 | Errors | `kWrongThread`、`kInvalidArgument`、`kInvalidPlan`、`kExecutorNotStarted`、`kExecutorStopped`、`kBusy`、`kThreadCreateFailed`、`kAffinity*`、`kSyncPrimitiveFailed`、`kGenerationExhausted`、`kAllocationFailed`、`kPoisoned` |
 | E0 | E0-U-AFF-01～07、E0-I-COVER-01～04、E0-I-M1-01、E0-I-AFF-01～04、E0-S-REPEAT-01～02、E0-S-UAR-01、E0-S-FAULT-01～06、E0-S-SHUT-01～07、E0-S-BUSY-01～02、E0-S-TSAN-01 |
-| Owner | C |
+| Implementation responsibility | C：基底／Direct／Pool；A：Spawn/Join（WP-C2b，C 審查）。檔案對應以 `docs/MODULE_RESPONSIBILITIES.tsv` 為準。 |
 | Dependency | `partition.hpp`、`compute_job.hpp`、`affinity.hpp`；實作期間以 ProbeJob 測試，不依賴 kernel |
 
 ---

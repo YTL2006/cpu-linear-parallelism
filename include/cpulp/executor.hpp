@@ -1,5 +1,5 @@
 // include/cpulp/executor.hpp — Executor / Direct / Spawn / Pool factory (02 C4.2).
-// Declaration: A (WP-0). Implementation: C (WP-C2a/C2b/C3, src/runtime/). Changes need a CCR.
+// Declaration: A (WP-0). Implementation: C (WP-C2a/C3); A (WP-C2b Spawn/Join, reviewed by C). Changes need a CCR.
 #pragma once
 
 #include <array>

@@ -22,7 +22,7 @@ flowchart LR
     K8["INT8 region kernel<br/>kernel_i8.hpp（A）"]
     QZ["Quantization<br/>quantization.hpp（A）"]
     AF["CallerPlacement / affinity<br/>affinity.hpp（C）"]
-    EX["Executor：Direct / Spawn / Pool<br/>executor.hpp（C）"]
+    EX["Executor：Direct / Spawn / Pool<br/>executor.hpp（C；Spawn：A）"]
     OP["linear_fp32 / linear_w8a8<br/>linear_operator.hpp（A）"]
   end
   BENCH["cpulp_bench<br/>src/bench（A；sequence.cpp：C）"]
@@ -166,7 +166,7 @@ run_campaign.py ──（每個 process block 啟動一次 fresh process）─�
 | Operator | `src/operator/linear_operator.cpp` | stub | 6 | WP-A3 |
 | Affinity、CallerPlacement | `src/runtime/affinity_linux.cpp` | stub | 15 | WP-C1 |
 | Executor 基底、worker 啟動、Direct、empty job、fault injection | `src/runtime/{executor,worker_start,direct,empty_job,fault_injection}.cpp` | stub | 1+1+1+1+6 | WP-C2a |
-| Spawn／Pool | `src/runtime/spawn.cpp`、`pool.cpp` | stub | 1／1 | WP-C2b／WP-C3 |
+| Spawn／Pool | `src/runtime/spawn.cpp`、`pool.cpp` | stub | 1／1 | WP-C2b（A）／WP-C3（C） |
 | E2a sequence driver | `src/bench/sequence.cpp` | stub | 1 | WP-C5 |
 | Oracles | `tests/reference/{fp64_gemm,int64_gemm,quant_reference,fp32_tolerance}.cpp` | stub | 1／1／3／1 | WP-A4／WP-B4 |
 | Benchmark runner（CLI、TSV、timing、raw／manifest writer、SHA-256、scope 流程骨架） | `src/bench/*`（`sequence.*` 除外） | 已實作 | 0 | WP-0 |
