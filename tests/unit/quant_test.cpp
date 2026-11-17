@@ -2,6 +2,7 @@
 #include "cpulp/quantization.hpp"
 #include "guarded_matrix.hpp"
 #include "quant_reference.hpp"
+#include "cpulp/linear_operator.hpp"
 
 #include <array>
 #include <cmath>
@@ -383,9 +384,58 @@ CPULP_CASE("E0-U-Q-10") {
 
 // Q-11 belongs to WP-A3 (prepare_w8a8_weights).
 CPULP_CASE("E0-U-Q-11") {
-    CPULP_TEST_NOT_WRITTEN(
-        "WP-A3 prepare_w8a8_weights not yet implemented"
+    // Part 1: Reject non-finite weights.
+    const float invalid[] = {
+        std::numeric_limits<float>::quiet_NaN(),
+        std::numeric_limits<float>::infinity(),
+        -std::numeric_limits<float>::infinity()
+    };
+
+    for(float value : invalid) {
+        float data[] = {
+            1.0f, 2.0f,
+            3.0f, value
+        };
+
+        ConstF32View w{data, 2, 2, 2};
+        W8A8PreparedWeights prepared;
+
+        Status status = prepare_w8a8_weights(w, &prepared);
+
+        CPULP_REQUIRE_IMPLEMENTED(status);
+
+        CPULP_EXPECT_CODE(
+            status,
+            ErrorCode::kNonFiniteInput
+        );
+
+        CPULP_CHECK(prepared.wq.empty());
+        CPULP_CHECK(same_bits(prepared.scale_w, 0.0f));
+    }
+
+    // Part 2: Reject K larger than the INT32-safe bound.
+    constexpr std::size_t bad_k = kMaxKForInt32 + 1;
+
+    GuardedMatrix<float> large_w(
+        bad_k, 1, 1, 0.0f
     );
+
+    W8A8PreparedWeights prepared;
+
+    Status status = prepare_w8a8_weights(
+        large_w.cview(), &prepared
+    );
+
+    CPULP_REQUIRE_IMPLEMENTED(status);
+
+    CPULP_EXPECT_CODE(
+        status,
+        ErrorCode::kRangeViolation
+    );
+
+    CPULP_CHECK(prepared.wq.empty());
+    CPULP_CHECK(same_bits(prepared.scale_w, 0.0f));
+    CPULP_CHECK(large_w.intact());
 }
 
 // Q-12: repeated quantization must be bitwise deterministic.
