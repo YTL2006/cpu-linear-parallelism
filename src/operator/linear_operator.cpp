@@ -341,6 +341,11 @@ Status prepare_compute_w8a8(const ConstF32View& x, const W8A8PreparedWeights& we
         return status;
     }
 
+    status = validate_k_bound(shape.k);
+    if(!status.ok()){
+        return status;
+    }
+
     zero_logical(acc);
 
     float sx = 0.0f;
