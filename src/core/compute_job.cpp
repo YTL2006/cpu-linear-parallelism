@@ -10,7 +10,7 @@ Status validate_job(const ComputeJob& job) noexcept {
     Status result = validate_plan(*job.plan);
 
     if(!result.ok()){
-        return Status{ErrorCode::kInvalidPlan, 0, "validate_job.plan"};
+        return result;
     }
 
     switch(job.kind){

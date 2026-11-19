@@ -1,4 +1,5 @@
 #include "cpulp/linear_operator.hpp"
+#include "core/trace.hpp"
 
 #include <utility>
 
@@ -37,6 +38,8 @@ Status prepare_w8a8_weights(const ConstF32View& w, W8A8PreparedWeights* out) noe
     }
 
     float scale_w = 0.0f;
+
+    CPULP_TRACE("weight_prep");
 
     status = compute_symmetric_scale(w, &scale_w);
     if(!status.ok()){
@@ -135,7 +138,9 @@ Status linear_fp32(const ConstF32View& x, const ConstF32View& w, const F32View& 
 
     *info = OperatorCallInfo{};
 
+    CPULP_TRACE("zero_begin");
     zero_logical(y);
+    CPULP_TRACE("zero_end");
 
     Fp32RegionArgs args{x, w, y};
     ComputeJob job = make_fp32_job(&args, &plan);
@@ -242,16 +247,24 @@ Status linear_w8a8(const ConstF32View& x, const W8A8PreparedWeights& weights, co
 
     *info = OperatorCallInfo{};
 
+    CPULP_TRACE("zero_begin");
     zero_logical(acc);
+    CPULP_TRACE("zero_end");
 
     float sx = 0.0f;
 
+    CPULP_TRACE("scan_begin");
     status = compute_symmetric_scale(x, &sx);
+    CPULP_TRACE("scan_end");
+
     if(!status.ok()){
         return status;
     }
 
+    CPULP_TRACE("quantize_begin");
     status = quantize_symmetric(x, sx, xq);
+    CPULP_TRACE("quantize_end");
+
     if(!status.ok()){
         return status;
     }
@@ -275,7 +288,11 @@ Status linear_w8a8(const ConstF32View& x, const W8A8PreparedWeights& weights, co
 
     info->scale_xw = sxw;
 
-    return dequantize(as_const(acc), sxw, y);
+    CPULP_TRACE("dequant_begin");
+    status = dequantize(as_const(acc), sxw, y);
+    CPULP_TRACE("dequant_end");
+
+    return status;
 }
 
 Status prepare_compute_fp32(const F32View& y) noexcept {
@@ -297,7 +314,9 @@ Status prepare_compute_fp32(const F32View& y) noexcept {
         return status;
     }
 
+    CPULP_TRACE("zero_begin");
     zero_logical(y);
+    CPULP_TRACE("zero_end");
 
     return Status{};
 }
@@ -346,16 +365,24 @@ Status prepare_compute_w8a8(const ConstF32View& x, const W8A8PreparedWeights& we
         return status;
     }
 
+    CPULP_TRACE("zero_begin");
     zero_logical(acc);
+    CPULP_TRACE("zero_end");
 
     float sx = 0.0f;
 
+    CPULP_TRACE("scan_begin");
     status = compute_symmetric_scale(x, &sx);
+    CPULP_TRACE("scan_end");
+
     if(!status.ok()){
         return status;
     }
 
+    CPULP_TRACE("quantize_begin");
     status = quantize_symmetric(x, sx, xq);
+    CPULP_TRACE("quantize_end");
+
     if(!status.ok()){
         return status;
     }

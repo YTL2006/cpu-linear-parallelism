@@ -31,7 +31,7 @@ CPULP_CASE("E0-I-OPF32-04") {
         {11.0f, 12.0f}
     };
 
-    const float expected[2][2] = {
+    [[maybe_unused]] const float expected[2][2] = {
         {58.0f, 64.0f},
         {139.0f, 154.0f}
     };
