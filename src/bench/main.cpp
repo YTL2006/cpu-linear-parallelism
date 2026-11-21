@@ -381,6 +381,7 @@ int run(int argc, char** argv) {
   cpulp::Status st = cpulp::parse_cpu_map(s.cpu_map_text.c_str(), &s.cpu_map);
   g_state.session = s;
   bool any_invalid = false;
+  bool abort_affinity_restore = false;
   if (st.ok()) {
     st = cb::prepare_block(rows, s, inject, &inputs);
   }
@@ -404,6 +405,37 @@ int run(int argc, char** argv) {
           row.scope == cb::Scope::kSequenceTotalV1
               ? cb::run_sequence_cell(row, s, inputs, call.sequence_index, call.execution_order, &pending)
               : cb::run_config(row, s, inputs, call.execution_order, &pending);
+
+      bool restore_failed = cs.code == cpulp::ErrorCode::kAffinityRestoreFailed;
+
+      const char* restore_code = cpulp::to_string(cpulp::ErrorCode::kAffinityRestoreFailed);
+
+      for(std::size_t j = g_state.first_pending_of_current; j < pending.size(); ++j) {
+        if(pending[j].error_code == restore_code) {
+          restore_failed = true;
+          break;
+        }
+      }
+      if(restore_failed) {
+        any_invalid = true;
+        abort_affinity_restore = true;
+
+        for(std::size_t j = i + 1; j < plan.calls.size(); ++j) {
+          cb::SampleRecord r = unrun_call_record(
+              plan, plan.calls[j], s, &inputs, cpulp::Status{}
+          );
+
+          r.status = cb::RecordStatus::kNotRun;
+          r.error_code = restore_code;
+          r.error_site = "session.aborted_after_affinity_restore_failure";
+
+          pending.push_back(r);
+        }
+
+        break;
+      }
+
+
       if (cb::is_not_implemented(cs)) {
         if (pending.size() == g_state.first_pending_of_current)
           pending.push_back(unrun_call_record(plan, call, s, &inputs, cs));
@@ -412,15 +444,17 @@ int run(int argc, char** argv) {
       }
       if (!cs.ok()) any_invalid = true;
     }
-    const cpulp::Status vb = cb::verify_block_inputs(inputs);
-    if (!vb.ok()) {
-      // 04 §2.4: input immutability violated -> the whole block is invalid.
-      for (cb::SampleRecord& r : pending) {
-        r.status = cb::RecordStatus::kInvalid;
-        r.error_code = cpulp::to_string(vb.code);
-        r.error_site = vb.site;
+    if(!abort_affinity_restore) {
+      const cpulp::Status vb = cb::verify_block_inputs(inputs);
+      if (!vb.ok()) {
+        // 04 §2.4: input immutability violated -> the whole block is invalid.
+        for (cb::SampleRecord& r : pending) {
+          r.status = cb::RecordStatus::kInvalid;
+          r.error_code = cpulp::to_string(vb.code);
+          r.error_site = vb.site;
+        }
+        any_invalid = true;
       }
-      any_invalid = true;
     }
   }
   flush_pending();

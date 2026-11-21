@@ -180,6 +180,22 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
   auto buf = std::make_unique<Buffers>();
   PartitionPlan plan;
 
+  struct CleanupGuard {
+    CallerPlacement& placement;
+    std::unique_ptr<Executor>& executor;
+
+    ~CleanupGuard() noexcept {
+      if (executor) {
+        const Status st = executor->stop();
+        if (!st.ok()) fail_stop(st);
+      }
+
+      const Status st = placement.release();
+      if (!st.ok()) fail_stop(st);
+    }
+  };
+
+  CleanupGuard cleanup{placement, executor};
   // ---- setup_v1 components (04 §2.5) ----
   const std::int64_t setup_t0 = now_ns();
   std::int64_t t0 = setup_t0;
@@ -339,7 +355,7 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
   Status td;
   if (executor) {
     const Status s1 = executor->stop();
-    if (!s1.ok()) td = s1;
+    if (!s1.ok()) fail_stop(s1);
   }
   executor.reset();
   buf.reset();
