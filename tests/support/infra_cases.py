@@ -79,8 +79,13 @@ def plan_rows(path):
 
 
 def session_args(art, out, plan, block, session, replicate):
-    return ["--artifacts-root", art, "--output-dir", out, "--plan", plan, "--block", block,
-            "--session-id", session, "--replicate-id", replicate]
+    allowed = sorted(os.sched_getaffinity(0))
+    cpu_map = ",".join(str(cpu) for cpu in allowed[:64])
+
+    return ["--artifacts-root", art, "--output-dir", out,
+            "--plan", plan, "--block", block,
+            "--session-id", session, "--replicate-id", replicate,
+            "--cpu-map", cpu_map]
 
 
 def build_info(c):
