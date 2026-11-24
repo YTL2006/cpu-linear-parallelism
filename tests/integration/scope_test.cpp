@@ -6,9 +6,14 @@
 #include "cpulp/linear_operator.hpp"
 #include "scope_trace.hpp"
 
+#include <limits>
 #include <sched.h>
 #include <string>
 #include <vector>
+
+#if defined(CPULP_FAULT_INJECTION)
+#include "runtime/fault_injection.hpp"
+#endif
 
 namespace {
 
@@ -163,3 +168,122 @@ CPULP_CASE("E0-I-SCOPE-04") {
   verify_sequence_trace(1, allowed, cpu_map, map_text);
   verify_sequence_trace(3, allowed, cpu_map, map_text);
 }
+
+#if defined(CPULP_FAULT_INJECTION)
+CPULP_CASE("SELF-C-SEQ-RESTORE-FAULT") {
+  using namespace cpulp;
+  using namespace cpulp::bench;
+
+  struct FaultPlanGuard {
+    ~FaultPlanGuard() { cpulp::testing::clear_fault_plan(); }
+  } fguard;
+
+  CpuSet orig{};
+  CPULP_CHECK_OK(cpulp::get_current_thread_affinity(&orig));
+  struct AffinityGuard {
+    CpuSet saved{};
+    ~AffinityGuard() { (void)cpulp::set_current_thread_affinity(saved); }
+  } aguard{orig};
+
+  const std::vector<int> allowed = collect_allowed_cpus(orig);
+  CPULP_CHECK(!allowed.empty());
+  if (allowed.empty()) {
+    return;
+  }
+
+  CpuMap cpu_map{};
+  cpu_map.size = 1;
+  cpu_map.cpu[0] = allowed[0];
+  const std::string map_text = std::to_string(allowed[0]);
+
+  ConfigRow row{};
+  row.config_id = "self-c-seq-restore-fault";
+  row.experiments = "E2a";
+  row.family = "q";
+  row.shape = Shape{1, 4, 4};
+  row.dtype = DType::kW8A8;
+  row.executor = ExecutorKind::kDirect;
+  row.partition = PartitionKind::kNone;
+  row.requested_p = 1;
+  row.scope = Scope::kSequenceTotalV1;
+  row.warmups = 0;
+  row.timed = 1;
+  row.sequence_r = 1;
+  row.process_block = "e2a";
+
+  SessionContext session{};
+  session.mode = Mode::kE0;
+  session.campaign_id = "e0";
+  session.replicate_id = "b1";
+  session.process_block_id = "e2a";
+  session.session_id = "e0-b1-e2a";
+  session.input_seed = 77;
+  session.cpu_map = cpu_map;
+  session.cpu_map_text = map_text;
+  session.cpu_map_id = "e0";
+
+  // Verify required core modules exist before running the fault-injection scenarios.
+  PartitionPlan plan_probe{};
+  Status st = make_plan(row.shape, row.partition, row.requested_p, &plan_probe);
+  CPULP_REQUIRE_IMPLEMENTED(st);
+  CPULP_CHECK_OK(st);
+
+  BlockInputs inputs{};
+  std::vector<ConfigRow> block_rows{row};
+  st = prepare_block(block_rows, session, InjectNonFinite::kNone, &inputs);
+  CPULP_REQUIRE_IMPLEMENTED(st);
+  CPULP_CHECK_OK(st);
+
+  // Scenario 1: Q6 operator fails first (NaN in X -> kNonFiniteInput), then Q10 affinity restore
+  // fails via fault injection -> return value must be kAffinityRestoreFailed for Runner W1 while
+  // seq_rec preserves the original Q6 error_code and records affinity_restore_failed in error_site.
+  {
+    inputs.x.view().data[0] = std::numeric_limits<float>::quiet_NaN();
+    cpulp::testing::set_fault_plan({-1, -1, true, false});
+    std::vector<SampleRecord> out;
+    st = run_sequence_cell(row, session, inputs, 0, 0, &out);
+    cpulp::testing::clear_fault_plan();
+
+    CPULP_REQUIRE_IMPLEMENTED(st);
+    CPULP_EXPECT_CODE(st, ErrorCode::kAffinityRestoreFailed);
+    CPULP_CHECK(out.size() == 1);
+    if (!out.empty()) {
+      CPULP_CHECK(out[0].sample_kind == SampleKind::kSequence);
+      CPULP_CHECK(out[0].status == RecordStatus::kInvalid);
+      CPULP_CHECK(out[0].error_code == "non_finite_input");
+      CPULP_CHECK(out[0].error_site.find("affinity_restore_failed") != std::string::npos);
+    }
+
+    CpuSet restored{};
+    CPULP_CHECK_OK(cpulp::get_current_thread_affinity(&restored));
+    CPULP_CHECK(CPU_EQUAL(&restored.bits, &orig.bits) != 0);
+  }
+
+  // Scenario 2: Q1..Q9 succeed, only Q10 affinity restore fails -> return value and seq_rec both
+  // report kAffinityRestoreFailed.
+  {
+    BlockInputs clean_inputs{};
+    st = prepare_block(block_rows, session, InjectNonFinite::kNone, &clean_inputs);
+    CPULP_REQUIRE_IMPLEMENTED(st);
+    CPULP_CHECK_OK(st);
+
+    cpulp::testing::set_fault_plan({-1, -1, true, false});
+    std::vector<SampleRecord> out;
+    st = run_sequence_cell(row, session, clean_inputs, 1, 1, &out);
+    cpulp::testing::clear_fault_plan();
+
+    CPULP_REQUIRE_IMPLEMENTED(st);
+    CPULP_EXPECT_CODE(st, ErrorCode::kAffinityRestoreFailed);
+    CPULP_CHECK(out.size() == 1);
+    if (!out.empty()) {
+      CPULP_CHECK(out[0].sample_kind == SampleKind::kSequence);
+      CPULP_CHECK(out[0].status == RecordStatus::kInvalid);
+      CPULP_CHECK(out[0].error_code == "affinity_restore_failed");
+    }
+
+    CpuSet restored{};
+    CPULP_CHECK_OK(cpulp::get_current_thread_affinity(&restored));
+    CPULP_CHECK(CPU_EQUAL(&restored.bits, &orig.bits) != 0);
+  }
+}
+#endif
