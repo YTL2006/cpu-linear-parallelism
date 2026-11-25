@@ -130,8 +130,6 @@ class SpawnExecutor final : public ExecutorBase {
                 req.affinity = config().affinity;
                 req.observed_cpu_out = &report.worker_observed_cpu[r];
 
-                report.worker_requested_cpu[r] = cpu_map_.cpu[r];
-
                 Status st = start_pinned_worker(req, &threads[r]);
 
                 if(!st.ok()) {
@@ -163,8 +161,18 @@ class SpawnExecutor final : public ExecutorBase {
                         }
                     }
 
+                    // Thread counts are reported for successful runs.
+                    // Failed startup may include threads joined by the helper.
+                    if(info != nullptr) {
+                        info->threads_created = 0;
+                        info->threads_joined = 0;
+                        info->generation = 0;
+                    }
+
                     return st;
                 }
+
+                report.worker_requested_cpu[r] = cpu_map_.cpu[r];
 
                 ++created;
                 report.workers = created;

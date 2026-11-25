@@ -122,8 +122,9 @@ CPULP_CASE("SELF-A-SPAWN-P2") {
         }
     }
 
-    CPULP_CHECK(map.size == 2);
-    if(map.size != 2) return;
+    if(map.size < 2) {
+        CPULP_TEST_NOT_WRITTEN("requires at least 2 allowed CPUs");
+    }
 
     // Step 2: Divide a 4x6 output into two regions.
     PartitionPlan plan{};
@@ -220,7 +221,7 @@ CPULP_CASE("SELF-A-SPAWN-P2") {
 CPULP_CASE("SELF-A-SPAWN-FAULT") {
     using namespace cpulp;
 
-    // Step 1: Find two allowed CPUs.
+    // Step 1: Find four allowed CPUs.
     CpuSet allowed{};
     CPULP_CHECK_OK(get_current_thread_affinity(&allowed));
 
@@ -232,10 +233,11 @@ CPULP_CASE("SELF-A-SPAWN-FAULT") {
         }
     }
 
-    CPULP_CHECK(map.size == 4);
-    if(map.size != 4) return;
+    if(map.size < 4) {
+        CPULP_TEST_NOT_WRITTEN("requires at least 4 allowed CPUs");
+    }
 
-    // Step 2: Divide a 4x6 output into two regions.
+    // Step 2: Divide an 8x6 output into four regions.
     PartitionPlan plan{};
 
     plan.shape = Shape{8, 3, 6};
@@ -290,6 +292,11 @@ CPULP_CASE("SELF-A-SPAWN-FAULT") {
                 test::ProbeJob probe(&plan);
                 ExecutionInfo info{};
 
+                // Simulate reused execution metadata from a previous run.
+                info.threads_created = 3;
+                info.threads_joined = 3;
+                info.generation = 99;
+
                 testing::FaultPlan fault{};
 
                 if(mode == 0) {
@@ -315,6 +322,31 @@ CPULP_CASE("SELF-A-SPAWN-FAULT") {
 
                 CPULP_EXPECT_CODE(run_st, expected);
                 CPULP_CHECK(info.status.code == expected);
+                CPULP_CHECK(info.threads_created == 0);
+                CPULP_CHECK(info.threads_joined == 0);
+                CPULP_CHECK(info.generation == 0);
+                CPULP_CHECK(info.cleanup_status.ok());
+
+
+                const WorkerAffinityReport& report = exec->worker_affinity_report();
+
+                const std::size_t expected_started =
+                    static_cast<std::size_t>(fail_at - 1);
+
+                CPULP_CHECK(report.workers == expected_started);
+
+                CPULP_CHECK(report.worker_requested_cpu[0] == -1);
+                CPULP_CHECK(report.worker_observed_cpu[0] == -1);
+
+                for(std::size_t r = 1; r < 4; ++r) {
+                    if(r <= expected_started) {
+                        CPULP_CHECK(report.worker_requested_cpu[r] == map.cpu[r]);
+                        CPULP_CHECK(report.worker_observed_cpu[r] == map.cpu[r]);
+                    } else {
+                        CPULP_CHECK(report.worker_requested_cpu[r] == -1);
+                        CPULP_CHECK(report.worker_observed_cpu[r] == -1);
+                    }
+                }
 
                 // No worker may remain alive.
                 CPULP_CHECK(testing::live_worker_threads() == 0);
@@ -368,7 +400,7 @@ CPULP_CASE("SELF-A-SPAWN-FAULT") {
 CPULP_CASE("SELF-A-SPAWN-REPEAT") {
     using namespace cpulp;
 
-    // Step 1: Find two allowed CPUs.
+    // Step 1: Find four allowed CPUs.
     CpuSet allowed{};
     CPULP_CHECK_OK(get_current_thread_affinity(&allowed));
 
@@ -380,8 +412,9 @@ CPULP_CASE("SELF-A-SPAWN-REPEAT") {
         }
     }
 
-    CPULP_CHECK(map.size == 4);
-    if(map.size != 4) return;
+    if(map.size < 4) {
+        CPULP_TEST_NOT_WRITTEN("requires at least 4 allowed CPUs");
+    }
 
     // P=4: Divide the output into four regions.
     PartitionPlan plan4{};
@@ -520,7 +553,7 @@ CPULP_CASE("SELF-A-SPAWN-REPEAT") {
 CPULP_CASE("SELF-A-SPAWN-P4") {
     using namespace cpulp;
 
-    // Step 1: Find two allowed CPUs.
+    // Step 1: Find four allowed CPUs.
     CpuSet allowed{};
     CPULP_CHECK_OK(get_current_thread_affinity(&allowed));
 
@@ -532,10 +565,11 @@ CPULP_CASE("SELF-A-SPAWN-P4") {
         }
     }
 
-    CPULP_CHECK(map.size == 4);
-    if(map.size != 4) return;
+    if(map.size < 4) {
+        CPULP_TEST_NOT_WRITTEN("requires at least 4 allowed CPUs");
+    }
 
-    // Step 2: Divide a 4x6 output into two regions.
+    // Step 2: Divide an 8x6 output into four regions.
     PartitionPlan plan{};
 
     plan.shape = Shape{8, 3, 6};
