@@ -78,9 +78,16 @@ def plan_rows(path):
         return list(csv.DictReader(f, delimiter="\t"))
 
 
+def default_cpu_map():
+    allowed = sorted(os.sched_getaffinity(0))
+    return ",".join(str(cpu) for cpu in allowed[:64])
+
+
 def session_args(art, out, plan, block, session, replicate):
-    return ["--artifacts-root", art, "--output-dir", out, "--plan", plan, "--block", block,
-            "--session-id", session, "--replicate-id", replicate]
+    return ["--artifacts-root", art, "--output-dir", out,
+            "--plan", plan, "--block", block,
+            "--session-id", session, "--replicate-id", replicate,
+            "--cpu-map", default_cpu_map()]
 
 
 def build_info(c):
@@ -411,9 +418,14 @@ def platform01(c):
 
 
 # ------------------------------------------------------------------ F03 campaign identity
-def campaign(c, art, cid, *extra, blocks="q-m8", seed="1", cpu_map=""):
-    return py("run_campaign.py", "--mode", "pilot", "--artifacts-root", art, "--campaign-id", cid,
-              "--build-dir", c.build_dir, "--blocks", blocks, "--input-seed", seed, "--cpu-map", cpu_map, *extra)
+def campaign(c, art, cid, *extra, blocks="q-m8", seed="1", cpu_map=None):
+    if cpu_map is None:
+        cpu_map = default_cpu_map()
+
+    return py("run_campaign.py", "--mode", "pilot",
+              "--artifacts-root", art, "--campaign-id", cid,
+              "--build-dir", c.build_dir, "--blocks", blocks,
+              "--input-seed", seed, "--cpu-map", cpu_map, *extra)
 
 
 def index_entries(art, cid):
@@ -434,7 +446,8 @@ def campaign01(c):
     n_before = files_under(os.path.join(art, "pilot", "c1"))
     rc, out = campaign(c, art, "c1", blocks="up-m8", seed="2")
     c.check(rc == 2 and "identity changed: input_seed" in out, "changed input seed rejected")
-    rc, out = campaign(c, art, "c1", blocks="up-m8", cpu_map="0,1")
+    changed_map = ",".join(default_cpu_map().split(",")[:-1])
+    rc, out = campaign(c, art, "c1", blocks="up-m8", cpu_map=changed_map)
     c.check(rc == 2 and "identity changed: cpu_map" in out, "changed CPU map rejected")
     plan2 = write_lines(os.path.join(art, "main_copy.tsv"), order_lines(MAIN)[:-1])   # one row fewer
     rc, out = campaign(c, art, "c1", "--plan", plan2, blocks="up-m8")
