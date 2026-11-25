@@ -1,12 +1,35 @@
-// src/core/compute_job.cpp — validate_job (02 C3.1). Owner: A (contract file owner).
-// 01/06 assign the job *factories* to B/A/C; validate_job lives here and A completes it before
-// WP-C2a integration (06 §4). Checks observable fields only (02 C3.1). SKELETON: stub.
 #include "cpulp/compute_job.hpp"
 
 namespace cpulp {
 
-Status validate_job(const ComputeJob&) noexcept {
-  CPULP_STATUS_STUB("WP-0/A validate_job");
+Status validate_job(const ComputeJob& job) noexcept {
+    if(job.fn == nullptr || job.plan == nullptr){
+        return Status{ErrorCode::kInvalidArgument, 0, "validate_job.null"};
+    }
+
+    Status result = validate_plan(*job.plan);
+
+    if(!result.ok()){
+        return result;
+    }
+
+    switch(job.kind){
+        case JobKind::kFp32:
+        case JobKind::kI8:
+        case JobKind::kTestProbe:
+        if(job.ctx == nullptr){
+            return Status{ErrorCode::kInvalidArgument, 0, "validate_job.ctx"};
+        }
+        break;
+
+        case JobKind::kEmpty:
+            break;
+
+        default:
+            return Status{ErrorCode::kInvalidArgument, 0, "validate_job.kind"};
+    }
+
+    return Status{};
 }
 
 }  // namespace cpulp
