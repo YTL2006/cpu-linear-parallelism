@@ -13,8 +13,8 @@ namespace {
 
 struct StartHandover {
   WorkerStartRequest request;
-  pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-  pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+  pthread_mutex_t mu{};
+  pthread_cond_t cv{};
   bool ready = false;
   Status pin_status;
   int observed_cpu = -1;

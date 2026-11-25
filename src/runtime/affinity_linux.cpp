@@ -213,9 +213,23 @@ Status CallerPlacement::acquire(const CpuMap& map, std::size_t participants) noe
   st = pin_current_thread_and_verify(map.cpu[0], &observed);
   if (!st.ok()) {
     CpuSet current{};
-    if (!get_current_thread_affinity(&current).ok() ||
-        CPU_EQUAL(&current.bits, &saved.bits) == 0) {
-      (void)set_current_thread_affinity(saved);
+    const Status cur_st = get_current_thread_affinity(&current);
+    if (!cur_st.ok() || CPU_EQUAL(&current.bits, &saved.bits) == 0) {
+      const Status restore_st = set_current_thread_affinity(saved);
+      if (!restore_st.ok()) {
+        acquired_ = false;
+        observed_cpu_ = -1;
+        return Status{ErrorCode::kAffinityRestoreFailed, restore_st.sys_errno,
+                      "caller_placement.acquire.restore_set"};
+      }
+      CpuSet readback{};
+      const Status verify_st = get_current_thread_affinity(&readback);
+      if (!verify_st.ok() || CPU_EQUAL(&readback.bits, &saved.bits) == 0) {
+        acquired_ = false;
+        observed_cpu_ = -1;
+        return Status{ErrorCode::kAffinityRestoreFailed, verify_st.sys_errno,
+                      "caller_placement.acquire.restore_verify"};
+      }
     }
     acquired_ = false;
     observed_cpu_ = -1;

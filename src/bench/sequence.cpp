@@ -28,17 +28,43 @@ RecordStatus status_for(const Status& st) {
   return is_not_implemented(st) ? RecordStatus::kNotRun : RecordStatus::kInvalid;
 }
 
+void apply_error_with_restore(SampleRecord* r, const Status& first, const Status& restore_st) {
+  if (first.ok() || (!restore_st.ok() && is_not_implemented(first))) {
+    const Status primary = restore_st.ok() ? first : restore_st;
+    r->status = status_for(primary);
+    set_error(r, primary);
+    return;
+  }
+  r->status = status_for(first);
+  set_error(r, first);
+  if (!restore_st.ok()) {
+    const std::string restore_tag =
+        std::string(to_string(restore_st.code)) + ":" +
+        (restore_st.site != nullptr ? restore_st.site : "");
+    if (r->error_site.empty()) {
+      r->error_site = restore_tag;
+    } else {
+      r->error_site += ";" + restore_tag;
+    }
+  }
+}
+
 struct SequenceBuffers {
   Matrix<float> y;
   W8A8Workspace ws;
   W8A8PreparedWeights pw;
 };
 
-Status run_untimed_replay(const ConfigRow& row, const SessionContext& session,
-                          const BlockInputs& inputs, bool have_seq_checksum,
-                          std::uint64_t seq_checksum, std::uint64_t* replay_checksum_out,
-                          bool* have_replay_checksum_out, OperatorCallInfo* replay_info_out,
-                          float* replay_scale_w_out) {
+struct ReplayOutcome {
+  Status first;
+  Status restore;
+};
+
+ReplayOutcome run_untimed_replay(const ConfigRow& row, const SessionContext& session,
+                                 const BlockInputs& inputs, bool have_seq_checksum,
+                                 std::uint64_t seq_checksum, std::uint64_t* replay_checksum_out,
+                                 bool* have_replay_checksum_out, OperatorCallInfo* replay_info_out,
+                                 float* replay_scale_w_out) {
   const bool w8 = row.dtype == DType::kW8A8;
   const Shape& s = inputs.shape;
   Status first;
@@ -119,8 +145,8 @@ Status run_untimed_replay(const ConfigRow& row, const SessionContext& session,
   }
   executor.reset();
   buf.reset();
-  note(placement.release());
-  return first;
+  const Status restore_st = placement.release();
+  return ReplayOutcome{first, restore_st};
 }
 
 }  // namespace
@@ -250,11 +276,15 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
   executor.reset();
   buf.reset();
 
-  // Q10: restore caller affinity and read back
-  note(placement.release());
+  // Q10: restore caller affinity and read back.
+  // Keep restore_st separate so a Q10 affinity restore failure is never masked by an earlier error
+  // (Runner W1 must always observe kAffinityRestoreFailed and abort the session).
+  const Status restore_st = placement.release();
 
   const std::int64_t t1 = now_ns();
   CPULP_TRACE("timer_end");
+
+  const bool seq_ok = first.ok() && restore_st.ok();
 
   SampleRecord seq_rec = base_record(row, session, &inputs, execution_order);
   seq_rec.sample_kind = SampleKind::kSequence;
@@ -264,7 +294,7 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
   seq_rec.sequence_r = static_cast<std::int64_t>(row.sequence_r);
   seq_rec.wait_policy = wait_policy;
   seq_rec.sync_impl_id = sync_impl;
-  seq_rec.elapsed_ns = first.ok() ? (t1 - t0) : -1;
+  seq_rec.elapsed_ns = seq_ok ? (t1 - t0) : -1;
   if (have_exec_info) {
     seq_rec.active_p = static_cast<std::int64_t>(last_info.exec.active_p);
     seq_rec.threads_created = total_threads_created;
@@ -282,12 +312,11 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
     seq_rec.checksum = hex64(seq_checksum);
   }
   seq_rec.correctness = Correctness::kNotChecked;
-  seq_rec.status = status_for(first);
-  set_error(&seq_rec, first);
+  apply_error_with_restore(&seq_rec, first, restore_st);
 
-  if (!first.ok()) {
+  if (!seq_ok) {
     out->push_back(seq_rec);
-    return first;
+    return !restore_st.ok() ? restore_st : first;
   }
 
   // ---- Untimed replay (04 §2.6) ----
@@ -295,9 +324,11 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
   bool have_replay_checksum = false;
   OperatorCallInfo replay_info{};
   float replay_scale_w = 0.0f;
-  const Status replay_st =
+  const ReplayOutcome replay =
       run_untimed_replay(row, session, inputs, have_seq_checksum, seq_checksum, &replay_checksum,
                          &have_replay_checksum, &replay_info, &replay_scale_w);
+  const bool replay_ok = replay.first.ok() && replay.restore.ok();
+  const Status replay_return = !replay.restore.ok() ? replay.restore : replay.first;
 
   SampleRecord rep_rec = base_record(row, session, &inputs, execution_order);
   rep_rec.sample_kind = SampleKind::kSequenceReplay;
@@ -320,26 +351,19 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
   if (have_replay_checksum) {
     rep_rec.checksum = hex64(replay_checksum);
   }
-  rep_rec.correctness = replay_st.ok() ? Correctness::kPass : Correctness::kFail;
-  rep_rec.status = status_for(replay_st);
-  set_error(&rep_rec, replay_st);
+  rep_rec.correctness = replay_ok ? Correctness::kPass : Correctness::kFail;
+  apply_error_with_restore(&rep_rec, replay.first, replay.restore);
 
-  if (replay_st.ok()) {
+  if (replay_ok) {
     seq_rec.correctness = Correctness::kPass;
   } else {
     seq_rec.correctness = Correctness::kFail;
-    if (!is_not_implemented(replay_st)) {
-      seq_rec.status = RecordStatus::kInvalid;
-      set_error(&seq_rec, replay_st);
-    } else {
-      seq_rec.status = RecordStatus::kNotRun;
-      set_error(&seq_rec, replay_st);
-    }
+    apply_error_with_restore(&seq_rec, replay.first, replay.restore);
   }
 
   out->push_back(seq_rec);
   out->push_back(rep_rec);
-  return replay_st;
+  return replay_return;
 }
 
 }  // namespace cpulp::bench
