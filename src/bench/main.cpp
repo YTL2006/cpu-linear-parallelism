@@ -241,7 +241,7 @@ int run(int argc, char** argv) {
     }
   }
 
-    if (args.has("--e0-inject-affinity-restore")) {
+  if (args.has("--e0-inject-affinity-restore")) {
     if (s.mode != cb::Mode::kE0 || args.dry_run_plan ||
         args.get("--e0-inject-affinity-restore") != "1") {
       std::fprintf(stderr,

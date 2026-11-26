@@ -735,6 +735,10 @@ def runner_w101(c):
 
     c.check(rc == 2, "pilot injection rejected")
     c.check(
+        "requires mode e0, value 1, and a real run" in out,
+        "pilot rejected for the intended reason"
+    )
+    c.check(
         not os.path.exists(os.path.join(art, "reject-pilot")),
         "rejected pilot creates no output"
     )
@@ -747,6 +751,10 @@ def runner_w101(c):
         )
 
         c.check(rc == 2, "non-fault build rejects injection")
+        c.check(
+            "requires CPULP_FAULT_INJECTION=ON" in out,
+            "non-fault build rejected for the intended reason"
+        )
         c.check(
             not os.path.exists(os.path.join(art, "reject-release")),
             "rejected injection creates no output"
@@ -791,8 +799,11 @@ def runner_w101(c):
     c.check(
         rc == 1,
         "restore failure invalidates session (%d: %s)"
-        % (rc, out[-200:])
+        % (rc, out)
     )
+
+    if rc != 1:
+        return
 
     rows = read_raw("injected")
 
