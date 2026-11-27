@@ -413,6 +413,17 @@ CPULP_CASE("SUPPORT-RUNNER-W3-03") {
   good.acc = {16129};
   good.y = {16129.0f};
 
+  // W5: source FP32 weights and quantized INT8 weights
+  // have separate content hashes.
+  const std::string expected_w_hash = hex64(in.w_hash);
+
+  const std::string expected_wq_hash = hex64(
+      fnv1a64_bytes(
+          good.wq.data(),
+          good.wq.size() * sizeof(std::int8_t)));
+
+  CPULP_CHECK(expected_w_hash != expected_wq_hash);
+
   // Step 4: Helper to run a complete configuration
   // and check its records and cleanup behavior.
   auto run_case = [&](ErrorCode expected,
@@ -460,6 +471,10 @@ CPULP_CASE("SUPPORT-RUNNER-W3-03") {
     CPULP_CHECK(!records.empty());
 
     for (const SampleRecord& r : records) {
+      CPULP_CHECK(r.x_hash == hex64(in.x_hash));
+      CPULP_CHECK(r.w_hash == expected_w_hash);
+      CPULP_CHECK(r.wq_hash == expected_wq_hash);
+
       if (success) {
         CPULP_CHECK(r.status == RecordStatus::kValid);
       } else {
@@ -677,6 +692,9 @@ CPULP_CASE("SUPPORT-RUNNER-W3-03") {
 
   for (const SampleRecord& r : failed_records) {
     CPULP_CHECK(r.status == RecordStatus::kInvalid);
+    CPULP_CHECK(r.x_hash == hex64(in.x_hash));
+    CPULP_CHECK(r.w_hash == expected_w_hash);
+    CPULP_CHECK(r.wq_hash == expected_wq_hash);
 
     if (r.sample_kind == SampleKind::kSetupComponent) {
       CPULP_CHECK(failed_components < 4);
@@ -727,6 +745,62 @@ CPULP_CASE("SUPPORT-RUNNER-W3-03") {
 
   // Recovery after a setup failure.
   row.partition = PartitionKind::kNone;
+
+  run_case(ErrorCode::kOk, nullptr);
+
+  // W5: FP32 has source weights but no quantized weights.
+  // Stop at S3 so this test remains independent of WP-B3/B4.
+  row.dtype = DType::kFp32;
+  row.partition = static_cast<PartitionKind>(255);
+
+  std::vector<SampleRecord> fp32_records;
+
+  st = run_config(
+      row, session, in, 0, &fp32_records);
+
+  CPULP_EXPECT_CODE(
+      st,
+      ErrorCode::kInvalidArgument);
+
+  CPULP_CHECK(fp32_records.size() == 6);
+
+  for (const SampleRecord& r : fp32_records) {
+    CPULP_CHECK(r.status == RecordStatus::kInvalid);
+
+    CPULP_CHECK(r.x_hash == hex64(in.x_hash));
+    CPULP_CHECK(r.w_hash == expected_w_hash);
+    CPULP_CHECK(r.wq_hash.empty());
+  }
+
+  // W5: W8A8 setup fails before preparing weights.
+  // No Wq hash should be fabricated.
+  row.dtype = DType::kW8A8;
+  row.partition = PartitionKind::kNone;
+
+  SessionContext bad_session = session;
+  bad_session.cpu_map.size = 0;
+
+  std::vector<SampleRecord> early_failure_records;
+
+  st = run_config(
+      row, bad_session, in, 0, &early_failure_records);
+
+  CPULP_CHECK(!st.ok());
+  CPULP_CHECK(!is_not_implemented(st));
+
+  // S0, setup_total, teardown.
+  CPULP_CHECK(early_failure_records.size() == 3);
+
+  for (const SampleRecord& r : early_failure_records) {
+    CPULP_CHECK(r.status == RecordStatus::kInvalid);
+
+    CPULP_CHECK(r.x_hash == hex64(in.x_hash));
+    CPULP_CHECK(r.w_hash == expected_w_hash);
+    CPULP_CHECK(r.wq_hash.empty());
+  }
+
+  // Final recovery with a valid CPU map.
+  in.ref = good;
 
   run_case(ErrorCode::kOk, nullptr);
 }

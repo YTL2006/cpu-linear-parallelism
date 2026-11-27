@@ -165,7 +165,7 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
   const bool w8 = row.dtype == DType::kW8A8;
   const bool op_scope = row.scope == Scope::kOperatorPreallocatedV1;
   const Shape& s = in.shape;
-  const SampleRecord base = base_record(row, session, &in, execution_order);
+  SampleRecord base = base_record(row, session, &in, execution_order);
   Status first;
   auto note = [&first](const Status& st) {
     if (first.ok() && !st.ok()) first = st;
@@ -194,6 +194,7 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
 
   SetupObservation observations[5]{};
   std::size_t observed_count = 0;
+	bool have_prepared_weights = false;
 
   auto remember_setup = [&](SetupComponent component,
                             std::int64_t elapsed,
@@ -259,6 +260,7 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
 
       if (st.ok()) {
         buf->pw.w_hash = in.w_hash;
+				have_prepared_weights = true;
       }
     }
 
@@ -320,6 +322,17 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
   // No SampleRecord construction or vector insertion is timed.
   const std::int64_t setup_elapsed =
       first.ok() ? t1 - setup_t0 : -1;
+	// W5: hash prepared INT8 weights once, outside all timers.
+	if (have_prepared_weights) {
+		const ConstI8View wqv = as_const(buf->pw.wq.view());
+
+		base.wq_hash = hex64(fnv1a64_logical(
+				wqv.data,
+				sizeof(std::int8_t),
+				wqv.rows,
+				wqv.cols,
+				wqv.ld));
+	}
 
   // ---- materialize setup records (untimed) ----
   for (std::size_t i = 0; i < observed_count; ++i) {
