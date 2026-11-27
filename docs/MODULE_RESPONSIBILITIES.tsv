@@ -24,6 +24,7 @@ src/*/CMakeLists.txt	A	C	WP-0	per-module build files (M1 addition)
 src/core/status.cpp	A	B	WP-0	-
 src/core/stub_hook.hpp	A	B	WP-0	M1 addition (internal)
 src/core/trace.*	A	C	WP-0	M1 addition (CPULP_TRACE, 05 §6)
+src/core/fault_bridge.*	A	B;C	WP-0	Test-only Core allocation fault bridge (WP-B1 x WP-C2a)
 src/core/compute_job.cpp	A	B;C	WP-0	validate_job: A completes it before WP-C2a integration (WORK_PACKAGES §4)
 src/core/matrix.cpp	B	A	WP-B1	-
 src/core/partition.cpp	B	A	WP-B2	-

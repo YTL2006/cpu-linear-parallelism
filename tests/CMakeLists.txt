@@ -114,7 +114,7 @@ foreach(id SUPPORT-FORMAL-01 SUPPORT-FORMAL-02 SUPPORT-FORMAL-03 SUPPORT-IMPORT-
 endforeach()
 
 # Infrastructure self-tests (label `support`; not E0 IDs, ignored by e0_gate.py).
-foreach(id SUPPORT-HARNESS-01 SUPPORT-GUARDED-01 SUPPORT-RNG-01 SUPPORT-PROBE-01 SUPPORT-RUNNER-W2-01)
+foreach(id SUPPORT-HARNESS-01 SUPPORT-GUARDED-01 SUPPORT-RNG-01 SUPPORT-PROBE-01 SUPPORT-RUNNER-W2-01 SUPPORT-CORE-FAULT-01)
   add_test(NAME ${id} COMMAND ${_cpulp_launcher} $<TARGET_FILE:support_selftest> --case ${id} --variant ${CPULP_PRESET_NAME})
   set_tests_properties(${id} PROPERTIES LABELS "support" SKIP_RETURN_CODE 77 TIMEOUT 120
                                         ENVIRONMENT "${_cpulp_test_env}")
