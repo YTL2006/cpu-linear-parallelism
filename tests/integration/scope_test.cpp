@@ -1,6 +1,7 @@
 // tests/integration/scope_test.cpp — E0-I-SCOPE-01 .. E0-I-SCOPE-04 (4 cases) (05). Owner: A/C (WP-0/A3, WP-C5).
 // WP-0 SHELL: A owns SCOPE-01..03; C owns SCOPE-04 (implemented below).
 #include "test_harness.hpp"
+#include "bench/inputs.hpp"
 #include "bench/sequence.hpp"
 #include "cpulp/affinity.hpp"
 #include "cpulp/linear_operator.hpp"
@@ -191,10 +192,15 @@ CPULP_CASE("SELF-C-SEQ-RESTORE-FAULT") {
     return;
   }
 
+  const std::size_t p = allowed.size() >= 2 ? 2 : 1;
   CpuMap cpu_map{};
-  cpu_map.size = 1;
-  cpu_map.cpu[0] = allowed[0];
-  const std::string map_text = std::to_string(allowed[0]);
+  cpu_map.size = p;
+  std::string map_text;
+  for (std::size_t i = 0; i < p; ++i) {
+    cpu_map.cpu[i] = allowed[i];
+    if (i > 0) map_text += ',';
+    map_text += std::to_string(allowed[i]);
+  }
 
   ConfigRow row{};
   row.config_id = "self-c-seq-restore-fault";
@@ -202,9 +208,9 @@ CPULP_CASE("SELF-C-SEQ-RESTORE-FAULT") {
   row.family = "q";
   row.shape = Shape{1, 4, 4};
   row.dtype = DType::kW8A8;
-  row.executor = ExecutorKind::kDirect;
-  row.partition = PartitionKind::kNone;
-  row.requested_p = 1;
+  row.executor = ExecutorKind::kPool;
+  row.partition = p >= 2 ? PartitionKind::kN : PartitionKind::kNone;
+  row.requested_p = p;
   row.scope = Scope::kSequenceTotalV1;
   row.warmups = 0;
   row.timed = 1;
@@ -222,22 +228,35 @@ CPULP_CASE("SELF-C-SEQ-RESTORE-FAULT") {
   session.cpu_map_text = map_text;
   session.cpu_map_id = "e0";
 
-  // Verify required core modules exist before running the fault-injection scenarios.
+  // Verify planner (WP-B2) and Matrix (WP-B1) exist without needing WP-B4 W8A8 reference oracle.
   PartitionPlan plan_probe{};
   Status st = make_plan(row.shape, row.partition, row.requested_p, &plan_probe);
   CPULP_REQUIRE_IMPLEMENTED(st);
   CPULP_CHECK_OK(st);
 
-  BlockInputs inputs{};
-  std::vector<ConfigRow> block_rows{row};
-  st = prepare_block(block_rows, session, InjectNonFinite::kNone, &inputs);
-  CPULP_REQUIRE_IMPLEMENTED(st);
-  CPULP_CHECK_OK(st);
+  auto make_w8a8_inputs = [&](BlockInputs* out_inputs) {
+    out_inputs->family = row.family;
+    out_inputs->shape = row.shape;
+    CPULP_CHECK_OK(Matrix<float>::allocate(row.shape.m, row.shape.k, row.shape.k, &out_inputs->x));
+    CPULP_CHECK_OK(Matrix<float>::allocate(row.shape.k, row.shape.n, row.shape.n, &out_inputs->w));
+    const F32View xv = out_inputs->x.view();
+    const F32View wv = out_inputs->w.view();
+    fill_uniform(xv.data, row.shape.m, row.shape.k, row.shape.k, 101ULL);
+    fill_uniform(wv.data, row.shape.k, row.shape.n, row.shape.n, 202ULL);
+    out_inputs->x_hash =
+        fnv1a64_logical(xv.data, sizeof(float), row.shape.m, row.shape.k, row.shape.k);
+    out_inputs->w_hash =
+        fnv1a64_logical(wv.data, sizeof(float), row.shape.k, row.shape.n, row.shape.n);
+    out_inputs->ready = true;
+  };
 
-  // Scenario 1: Q6 operator fails first (NaN in X -> kNonFiniteInput), then Q10 affinity restore
-  // fails via fault injection -> return value must be kAffinityRestoreFailed for Runner W1 while
-  // seq_rec preserves the original Q6 error_code and records affinity_restore_failed in error_site.
+  // Scenario 1: Q6 operator fails first (NaN in X -> kNonFiniteInput), then Q8..Q10 teardown runs
+  // with Q10 affinity restore failing via fault injection -> Pool threads must be stopped/joined,
+  // return value must be kAffinityRestoreFailed for Runner W1, and seq_rec must preserve the Q6
+  // error_code while appending affinity_restore_failed in error_site.
   {
+    BlockInputs inputs{};
+    make_w8a8_inputs(&inputs);
     inputs.x.view().data[0] = std::numeric_limits<float>::quiet_NaN();
     cpulp::testing::set_fault_plan({-1, -1, true, false});
     std::vector<SampleRecord> out;
@@ -246,6 +265,7 @@ CPULP_CASE("SELF-C-SEQ-RESTORE-FAULT") {
 
     CPULP_REQUIRE_IMPLEMENTED(st);
     CPULP_EXPECT_CODE(st, ErrorCode::kAffinityRestoreFailed);
+    CPULP_CHECK(cpulp::testing::live_worker_threads() == 0);
     CPULP_CHECK(out.size() == 1);
     if (!out.empty()) {
       CPULP_CHECK(out[0].sample_kind == SampleKind::kSequence);
@@ -259,13 +279,11 @@ CPULP_CASE("SELF-C-SEQ-RESTORE-FAULT") {
     CPULP_CHECK(CPU_EQUAL(&restored.bits, &orig.bits) != 0);
   }
 
-  // Scenario 2: Q1..Q9 succeed, only Q10 affinity restore fails -> return value and seq_rec both
-  // report kAffinityRestoreFailed.
+  // Scenario 2: Q1..Q9 succeed on Pool, only Q10 affinity restore fails -> return value and
+  // seq_rec both report kAffinityRestoreFailed, and all workers are joined.
   {
     BlockInputs clean_inputs{};
-    st = prepare_block(block_rows, session, InjectNonFinite::kNone, &clean_inputs);
-    CPULP_REQUIRE_IMPLEMENTED(st);
-    CPULP_CHECK_OK(st);
+    make_w8a8_inputs(&clean_inputs);
 
     cpulp::testing::set_fault_plan({-1, -1, true, false});
     std::vector<SampleRecord> out;
@@ -274,11 +292,40 @@ CPULP_CASE("SELF-C-SEQ-RESTORE-FAULT") {
 
     CPULP_REQUIRE_IMPLEMENTED(st);
     CPULP_EXPECT_CODE(st, ErrorCode::kAffinityRestoreFailed);
+    CPULP_CHECK(cpulp::testing::live_worker_threads() == 0);
     CPULP_CHECK(out.size() == 1);
     if (!out.empty()) {
       CPULP_CHECK(out[0].sample_kind == SampleKind::kSequence);
       CPULP_CHECK(out[0].status == RecordStatus::kInvalid);
       CPULP_CHECK(out[0].error_code == "affinity_restore_failed");
+    }
+
+    CpuSet restored{};
+    CPULP_CHECK_OK(cpulp::get_current_thread_affinity(&restored));
+    CPULP_CHECK(CPU_EQUAL(&restored.bits, &orig.bits) != 0);
+  }
+
+  // Scenario 3: Q5 executor->start fails (thread_create fault), then Q10 restore also fails ->
+  // safe teardown skips Q6..Q7, stops/resets cleanly with 0 live workers, returns
+  // kAffinityRestoreFailed, and preserves thread_create_failed in seq_rec.error_code.
+  if (p >= 2) {
+    BlockInputs clean_inputs{};
+    make_w8a8_inputs(&clean_inputs);
+
+    cpulp::testing::set_fault_plan({1, -1, true, false});
+    std::vector<SampleRecord> out;
+    st = run_sequence_cell(row, session, clean_inputs, 2, 2, &out);
+    cpulp::testing::clear_fault_plan();
+
+    CPULP_REQUIRE_IMPLEMENTED(st);
+    CPULP_EXPECT_CODE(st, ErrorCode::kAffinityRestoreFailed);
+    CPULP_CHECK(cpulp::testing::live_worker_threads() == 0);
+    CPULP_CHECK(out.size() == 1);
+    if (!out.empty()) {
+      CPULP_CHECK(out[0].sample_kind == SampleKind::kSequence);
+      CPULP_CHECK(out[0].status == RecordStatus::kInvalid);
+      CPULP_CHECK(out[0].error_code == "thread_create_failed");
+      CPULP_CHECK(out[0].error_site.find("affinity_restore_failed") != std::string::npos);
     }
 
     CpuSet restored{};
