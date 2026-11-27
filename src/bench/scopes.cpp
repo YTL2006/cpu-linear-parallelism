@@ -184,57 +184,171 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
   CleanupGuard<Buffers> cleanup{placement, executor, buf};
 
   // ---- setup_v1 components (04 §2.5) ----
+  // W4: capture lightweight observations during setup.
+  // Materialize SampleRecords only after the setup timer ends.
+  struct SetupObservation {
+    SetupComponent component;
+    std::int64_t elapsed;
+    Status status;
+  };
+
+  SetupObservation observations[5]{};
+  std::size_t observed_count = 0;
+
+  auto remember_setup = [&](SetupComponent component,
+                            std::int64_t elapsed,
+                            const Status& status) {
+    observations[observed_count++] = {
+        component,
+        elapsed,
+        status
+    };
+
+    note(status);
+  };
+
   const std::int64_t setup_t0 = now_ns();
+
   std::int64_t t0 = setup_t0;
-  Status st = placement.acquire(session.cpu_map, row.requested_p);                  // S0
+
+  // S0: caller affinity.
+  Status st = placement.acquire(
+      session.cpu_map,
+      row.requested_p);
+
   std::int64_t t1 = now_ns();
-  out->push_back(component_row(base, SetupComponent::kCallerAffinity, t1 - t0, st, 0));
-  note(st);
-  if (first.ok()) {                                                                   // S1
+
+  remember_setup(
+      SetupComponent::kCallerAffinity,
+      t1 - t0,
+      st);
+
+  // S1: allocation and first-touch.
+  if (first.ok()) {
     t0 = now_ns();
-    st = Matrix<float>::allocate(s.m, s.n, s.n, &buf->y);
-    if (st.ok()) zero_logical(buf->y.view());   // first-touch on the pinned caller
-    if (st.ok() && w8) st = make_w8a8_workspace(s, &buf->ws);
-    t1 = now_ns();
-    out->push_back(component_row(base, SetupComponent::kAllocFirstTouch, t1 - t0, st, 0));
-    note(st);
-  }
-  if (first.ok()) {                                                                   // S2
-    t0 = now_ns();
-    st = Status{};
-    if (w8) {
-      st = prepare_w8a8_weights(as_const(in.w.view()), &buf->pw);
-      if (st.ok()) buf->pw.w_hash = in.w_hash;
+
+    st = Matrix<float>::allocate(
+        s.m, s.n, s.n, &buf->y);
+
+    if (st.ok()) {
+      zero_logical(buf->y.view());
     }
+
+    if (st.ok() && w8) {
+      st = make_w8a8_workspace(s, &buf->ws);
+    }
+
     t1 = now_ns();
-    SampleRecord r = component_row(base, SetupComponent::kWeightPrep, w8 ? t1 - t0 : 0, st, 0);
-    if (!w8) r.error_site = "not_applicable";   // 04 §2.5: FP32 records 0, marked not_applicable
+
+    remember_setup(
+        SetupComponent::kAllocFirstTouch,
+        t1 - t0,
+        st);
+  }
+
+  // S2: weight preparation.
+  if (first.ok()) {
+    t0 = now_ns();
+
+    st = Status{};
+
+    if (w8) {
+      st = prepare_w8a8_weights(
+          as_const(in.w.view()),
+          &buf->pw);
+
+      if (st.ok()) {
+        buf->pw.w_hash = in.w_hash;
+      }
+    }
+
+    t1 = now_ns();
+
+    remember_setup(
+        SetupComponent::kWeightPrep,
+        w8 ? t1 - t0 : 0,
+        st);
+  }
+
+  // S3: partition plan.
+  if (first.ok()) {
+    t0 = now_ns();
+
+    st = make_plan(
+        s,
+        row.partition,
+        row.requested_p,
+        &plan);
+
+    if (st.ok()) {
+      st = validate_plan(plan);
+    }
+
+    t1 = now_ns();
+
+    remember_setup(
+        SetupComponent::kPlan,
+        t1 - t0,
+        st);
+  }
+
+  // S4: executor creation and start.
+  if (first.ok()) {
+    t0 = now_ns();
+
+    st = make_executor(
+        ExecutorConfig{
+            row.executor,
+            row.requested_p,
+            AffinityPolicy::kPinAndVerify
+        },
+        &executor);
+
+    if (st.ok()) {
+      st = executor->start(placement);
+    }
+
+    t1 = now_ns();
+
+    remember_setup(
+        SetupComponent::kExecutorStart,
+        t1 - t0,
+        st);
+  }
+
+  // The final component's end timestamp is the setup endpoint.
+  // No SampleRecord construction or vector insertion is timed.
+  const std::int64_t setup_elapsed =
+      first.ok() ? t1 - setup_t0 : -1;
+
+  // ---- materialize setup records (untimed) ----
+  for (std::size_t i = 0; i < observed_count; ++i) {
+    const SetupObservation& obs = observations[i];
+
+    SampleRecord r = component_row(
+        base,
+        obs.component,
+        obs.elapsed,
+        obs.status,
+        0);
+
+    if (!w8 &&
+        obs.component == SetupComponent::kWeightPrep) {
+      r.error_site = "not_applicable";
+    }
+
     out->push_back(r);
-    note(st);
   }
-  if (first.ok()) {                                                                   // S3
-    t0 = now_ns();
-    st = make_plan(s, row.partition, row.requested_p, &plan);
-    if (st.ok()) st = validate_plan(plan);
-    t1 = now_ns();
-    out->push_back(component_row(base, SetupComponent::kPlan, t1 - t0, st, 0));
-    note(st);
-  }
-  if (first.ok()) {                                                                   // S4
-    t0 = now_ns();
-    st = make_executor(ExecutorConfig{row.executor, row.requested_p, AffinityPolicy::kPinAndVerify},
-                       &executor);
-    if (st.ok()) st = executor->start(placement);
-    t1 = now_ns();
-    out->push_back(component_row(base, SetupComponent::kExecutorStart, t1 - t0, st, 0));
-    note(st);
-  }
+
   {
     SampleRecord r = base;
+
     r.sample_kind = SampleKind::kSetupTotal;
-    r.elapsed_ns = first.ok() ? now_ns() - setup_t0 : -1;
+    r.elapsed_ns = setup_elapsed;
     r.status = status_for(first);
+
     set_error(&r, first);
+
     out->push_back(r);
   }
 

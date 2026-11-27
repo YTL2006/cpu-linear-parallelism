@@ -440,6 +440,20 @@ CPULP_CASE("SUPPORT-RUNNER-W3-03") {
     int timed_count = 0;
     int teardown_count = 0;
 
+    int setup_component_count = 0;
+    int setup_total_count = 0;
+
+    std::int64_t setup_component_sum = 0;
+    std::int64_t setup_total_ns = -1;
+
+    const SetupComponent expected_components[] = {
+        SetupComponent::kCallerAffinity,
+        SetupComponent::kAllocFirstTouch,
+        SetupComponent::kWeightPrep,
+        SetupComponent::kPlan,
+        SetupComponent::kExecutorStart
+    };
+
     std::string pre_checksum;
     std::string post_checksum;
 
@@ -453,6 +467,36 @@ CPULP_CASE("SUPPORT-RUNNER-W3-03") {
       }
 
       switch (r.sample_kind) {
+          case SampleKind::kSetupComponent:
+          CPULP_CHECK(setup_component_count < 5);
+
+          if (setup_component_count < 5) {
+            CPULP_CHECK(
+                r.component ==
+                to_csv(expected_components[setup_component_count]));
+          }
+
+          ++setup_component_count;
+
+          CPULP_CHECK(r.elapsed_ns >= 0);
+
+          if (r.elapsed_ns >= 0) {
+            setup_component_sum += r.elapsed_ns;
+          }
+
+          break;
+
+        case SampleKind::kSetupTotal:
+          ++setup_total_count;
+
+          CPULP_CHECK(setup_component_count == 5);
+
+          CPULP_CHECK(r.elapsed_ns >= 0);
+
+          setup_total_ns = r.elapsed_ns;
+
+          break;
+
         case SampleKind::kValidationPre:
           ++pre_count;
 
@@ -511,6 +555,11 @@ CPULP_CASE("SUPPORT-RUNNER-W3-03") {
 
     CPULP_CHECK(pre_count == 1);
     CPULP_CHECK(teardown_count == 1);
+    CPULP_CHECK(setup_component_count == 5);
+    CPULP_CHECK(setup_total_count == 1);
+
+    CPULP_CHECK(
+        setup_total_ns >= setup_component_sum);
 
     if (success) {
       CPULP_CHECK(post_count == 1);
@@ -595,6 +644,89 @@ CPULP_CASE("SUPPORT-RUNNER-W3-03") {
   // Final positive control: failed configurations
   // must not affect subsequent valid configurations.
   in.ref = good;
+
+  // W4: setup failure before executor creation.
+  // S0..S2 succeed, S3 fails, S4 must not run.
+  row.partition = static_cast<PartitionKind>(255);
+
+  in.ref = good;
+
+  std::vector<SampleRecord> failed_records;
+
+  const Status failed = run_config(
+      row, session, in, 0, &failed_records);
+
+  CPULP_EXPECT_CODE(
+      failed,
+      ErrorCode::kInvalidArgument);
+
+  const SetupComponent expected_failed_components[] = {
+      SetupComponent::kCallerAffinity,
+      SetupComponent::kAllocFirstTouch,
+      SetupComponent::kWeightPrep,
+      SetupComponent::kPlan
+  };
+
+  // Four attempted setup components,
+  // one setup_total, and one teardown.
+  CPULP_CHECK(failed_records.size() == 6);
+
+  int failed_components = 0;
+  int failed_totals = 0;
+  int failed_teardowns = 0;
+
+  for (const SampleRecord& r : failed_records) {
+    CPULP_CHECK(r.status == RecordStatus::kInvalid);
+
+    if (r.sample_kind == SampleKind::kSetupComponent) {
+      CPULP_CHECK(failed_components < 4);
+
+      if (failed_components < 4) {
+        CPULP_CHECK(
+            r.component ==
+            to_csv(expected_failed_components[failed_components]));
+      }
+
+      if (failed_components == 3) {
+        CPULP_CHECK(r.elapsed_ns == -1);
+      } else {
+        CPULP_CHECK(r.elapsed_ns >= 0);
+      }
+
+      ++failed_components;
+    } else if (r.sample_kind == SampleKind::kSetupTotal) {
+      ++failed_totals;
+
+      CPULP_CHECK(failed_components == 4);
+      CPULP_CHECK(r.elapsed_ns == -1);
+      CPULP_CHECK(r.error_code == "invalid_argument");
+    } else if (r.sample_kind == SampleKind::kTeardown) {
+      ++failed_teardowns;
+
+      CPULP_CHECK(failed_totals == 1);
+      CPULP_CHECK(r.elapsed_ns >= 0);
+    } else {
+      // No validation, warmup, or timed calls are allowed.
+      CPULP_CHECK(false);
+    }
+  }
+
+  CPULP_CHECK(failed_components == 4);
+  CPULP_CHECK(failed_totals == 1);
+  CPULP_CHECK(failed_teardowns == 1);
+
+  CpuSet restored{};
+
+  st = get_current_thread_affinity(&restored);
+
+  CPULP_CHECK_OK(st);
+
+  CPULP_CHECK(
+      st.ok() &&
+      CPU_EQUAL(&original.bits, &restored.bits));
+
+  // Recovery after a setup failure.
+  row.partition = PartitionKind::kNone;
 
   run_case(ErrorCode::kOk, nullptr);
 }
