@@ -7,6 +7,9 @@
 
 #include "bench/validation.hpp"
 #include "test_harness.hpp"
+#include "bench/scopes.hpp"
+#include "bench/inputs.hpp"
+#include "cpulp/affinity.hpp"
 
 namespace {
 
@@ -303,4 +306,295 @@ CPULP_CASE("SUPPORT-RUNNER-W3-02") {
 
   CPULP_CHECK_OK(
       check_quantized_input(xv, ref.scale_x, ref));
+}
+
+
+CPULP_CASE("SUPPORT-RUNNER-W3-03") {
+  using namespace cpulp;
+  using namespace cpulp::bench;
+
+  // Step 1: Find one allowed CPU.
+  CpuSet original{};
+
+  Status st = get_current_thread_affinity(&original);
+
+  CPULP_CHECK_OK(st);
+  if (!st.ok()) return;
+
+  int cpu = -1;
+
+  for (int i = 0; i < CPU_SETSIZE; ++i) {
+    if (CPU_ISSET(i, &original.bits)) {
+      cpu = i;
+      break;
+    }
+  }
+
+  CPULP_CHECK(cpu >= 0);
+  if (cpu < 0) return;
+
+  // Step 2: Configure a small real Runner workload.
+  ConfigRow row{};
+
+  row.config_id = "support-runner-w3-03";
+  row.experiments = "E3";
+  row.family = "q";
+  row.shape = Shape{1, 2, 1};
+  row.dtype = DType::kW8A8;
+  row.executor = ExecutorKind::kDirect;
+  row.partition = PartitionKind::kNone;
+  row.requested_p = 1;
+  row.scope = Scope::kOperatorPreallocatedV1;
+  row.warmups = 1;
+  row.timed = 2;
+
+  SessionContext session{};
+
+  session.mode = Mode::kE0;
+  session.cpu_map.size = 1;
+  session.cpu_map.cpu[0] = cpu;
+  session.cpu_map_id = "w3-fixture";
+
+  // Step 3: Prepare input matrices without calling
+  // the unfinished WP-B4 reference pipeline.
+  BlockInputs in{};
+
+  in.family = row.family;
+  in.shape = row.shape;
+
+  st = Matrix<float>::allocate(1, 2, 2, &in.x);
+
+  CPULP_REQUIRE_IMPLEMENTED(st);
+  CPULP_CHECK_OK(st);
+  if (!st.ok()) return;
+
+  st = Matrix<float>::allocate(2, 1, 1, &in.w);
+
+  CPULP_CHECK_OK(st);
+  if (!st.ok()) return;
+
+  in.x.view().data[0] = 127.0f;
+  in.x.view().data[1] = 1.0f;
+
+  in.w.view().data[0] = 127.0f;
+  in.w.view().data[1] = 0.0f;
+
+  in.x_hash = fnv1a64_logical(
+      in.x.view().data,
+      sizeof(float),
+      1, 2, 2);
+
+  in.w_hash = fnv1a64_logical(
+      in.w.view().data,
+      sizeof(float),
+      2, 1, 1);
+
+  in.ready = true;
+
+  // Independent, hand-computed reference:
+  //
+  // scale_x = scale_w = 127 / 127 = 1
+  // xq = [127, 1]
+  // wq = [127, 0]
+  // acc = 127 * 127 + 1 * 0 = 16129
+  // y = 16129 * 1 * 1 = 16129
+  ReferenceCache good{};
+
+  good.w8a8_ready = true;
+  good.m = 1;
+  good.k = 2;
+  good.n = 1;
+
+  good.scale_x = 1.0f;
+  good.scale_w = 1.0f;
+
+  good.xq = {127, 1};
+  good.wq = {127, 0};
+  good.acc = {16129};
+  good.y = {16129.0f};
+
+  // Step 4: Helper to run a complete configuration
+  // and check its records and cleanup behavior.
+  auto run_case = [&](ErrorCode expected,
+                      const char* expected_site) {
+    std::vector<SampleRecord> records;
+
+    const Status result = run_config(
+        row, session, in, 0, &records);
+
+    CPULP_REQUIRE_IMPLEMENTED(result);
+
+    CPULP_EXPECT_CODE(result, expected);
+
+    if (expected_site != nullptr) {
+      CPULP_CHECK(
+          result.site != nullptr &&
+          std::strcmp(result.site, expected_site) == 0);
+    }
+
+    const bool success = expected == ErrorCode::kOk;
+
+    int pre_count = 0;
+    int post_count = 0;
+    int warmup_count = 0;
+    int timed_count = 0;
+    int teardown_count = 0;
+
+    std::string pre_checksum;
+    std::string post_checksum;
+
+    CPULP_CHECK(!records.empty());
+
+    for (const SampleRecord& r : records) {
+      if (success) {
+        CPULP_CHECK(r.status == RecordStatus::kValid);
+      } else {
+        CPULP_CHECK(r.status == RecordStatus::kInvalid);
+      }
+
+      switch (r.sample_kind) {
+        case SampleKind::kValidationPre:
+          ++pre_count;
+
+          CPULP_CHECK(r.elapsed_ns == -1);
+
+          if (success) {
+            CPULP_CHECK(
+                r.correctness == Correctness::kPass);
+
+            CPULP_CHECK(!r.checksum.empty());
+
+            pre_checksum = r.checksum;
+          } else {
+            CPULP_CHECK(
+                r.correctness == Correctness::kFail);
+
+            CPULP_CHECK(r.checksum.empty());
+
+            CPULP_CHECK(
+                r.error_code == to_string(expected));
+
+            CPULP_CHECK(
+                r.error_site == expected_site);
+          }
+
+          break;
+
+        case SampleKind::kValidationPost:
+          ++post_count;
+
+          CPULP_CHECK(r.elapsed_ns == -1);
+          CPULP_CHECK(
+              r.correctness == Correctness::kPass);
+
+          post_checksum = r.checksum;
+
+          break;
+
+        case SampleKind::kWarmup:
+          ++warmup_count;
+          break;
+
+        case SampleKind::kTimed:
+          ++timed_count;
+          break;
+
+        case SampleKind::kTeardown:
+          ++teardown_count;
+          CPULP_CHECK(r.elapsed_ns >= 0);
+          break;
+
+        default:
+          break;
+      }
+    }
+
+    CPULP_CHECK(pre_count == 1);
+    CPULP_CHECK(teardown_count == 1);
+
+    if (success) {
+      CPULP_CHECK(post_count == 1);
+      CPULP_CHECK(warmup_count == row.warmups);
+      CPULP_CHECK(timed_count == row.timed);
+
+      CPULP_CHECK(!post_checksum.empty());
+      CPULP_CHECK(pre_checksum == post_checksum);
+    } else {
+      CPULP_CHECK(post_count == 0);
+      CPULP_CHECK(warmup_count == 0);
+      CPULP_CHECK(timed_count == 0);
+    }
+
+    // The Runner must restore the caller affinity
+    // even if validation fails.
+    CpuSet restored{};
+
+    const Status affinity_st =
+        get_current_thread_affinity(&restored);
+
+    CPULP_CHECK_OK(affinity_st);
+
+    CPULP_CHECK(
+        affinity_st.ok() &&
+        CPU_EQUAL(&original.bits, &restored.bits));
+
+    CPULP_CHECK_OK(verify_block_inputs(in));
+  };
+
+  // Scenario 1: Valid operator output.
+  in.ref = good;
+
+  run_case(ErrorCode::kOk, nullptr);
+
+  // Scenario 2: Incorrect xq, but Y remains identical
+  // because the corresponding weight is zero.
+  in.ref = good;
+  in.ref.xq[1] = 2;
+
+  run_case(
+      ErrorCode::kValidationFailed,
+      "validation.xq.exact");
+
+  // Scenario 3: Nonfinite reference must take
+  // precedence over xq and prepared-weight mismatch.
+  in.ref = good;
+  in.ref.xq[1] = 2;
+  in.ref.wq[1] = 1;
+  in.ref.y[0] =
+      std::numeric_limits<float>::infinity();
+
+  run_case(
+      ErrorCode::kNonFiniteOutput,
+      "validation.w8a8.reference_nonfinite");
+
+  // Scenario 4: Valid compute scope.
+  row.scope = Scope::kComputePrequantizedV1;
+
+  in.ref = good;
+
+  run_case(ErrorCode::kOk, nullptr);
+
+  // Scenario 5: Incorrect INT64 reference accumulator.
+  in.ref = good;
+  in.ref.acc[0] = 16130;
+
+  run_case(
+      ErrorCode::kValidationFailed,
+      "validation.acc.exact");
+
+  // Scenario 6: Incorrect prepared weight reference.
+  row.scope = Scope::kOperatorPreallocatedV1;
+
+  in.ref = good;
+  in.ref.wq[1] = 1;
+
+  run_case(
+      ErrorCode::kValidationFailed,
+      "validation.wq.bitwise");
+
+  // Final positive control: failed configurations
+  // must not affect subsequent valid configurations.
+  in.ref = good;
+
+  run_case(ErrorCode::kOk, nullptr);
 }

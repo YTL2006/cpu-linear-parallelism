@@ -266,18 +266,63 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
       *elapsed = now_ns() - a;
       return cs;
     };
-    auto validate = [&](const OperatorCallInfo& info, std::uint64_t* checksum) -> Status {
-      if (!w8) {
-        *checksum = checksum_f32(as_const(buf->y.view()));
-        return check_fp32_output(as_const(buf->y.view()), in.ref);
-      }
-      if (op_scope) {
-        *checksum = checksum_f32(as_const(buf->y.view()));
-        return check_w8a8_operator(as_const(buf->y.view()), info.scale_x, in.ref);
-      }
-      *checksum = checksum_i32(as_const(buf->ws.acc.view()));
-      return check_w8a8_compute(as_const(buf->ws.acc.view()), in.ref);
-    };
+    auto validate = [&](const OperatorCallInfo& info,
+                    std::uint64_t* checksum) -> Status {
+			Status cs;
+
+			// FP32: finite checks and tolerance before checksum.
+			if (!w8) {
+					const ConstF32View yv = as_const(buf->y.view());
+
+					cs = check_fp32_output(yv, in.ref);
+					if (!cs.ok()) return cs;
+
+					*checksum = checksum_f32(yv);
+					return Status{};
+			}
+
+			// W8A8: validate the output of the configured scope.
+			if (op_scope) {
+					cs = check_w8a8_operator(
+							as_const(buf->y.view()),
+							info.scale_x,
+							in.ref);
+
+					if (!cs.ok()) return cs;
+
+					cs = check_quantized_input(
+							as_const(buf->ws.xq.view()),
+							info.scale_x,
+							in.ref);
+
+					if (!cs.ok()) return cs;
+			} else {
+					cs = check_w8a8_compute(
+							as_const(buf->ws.acc.view()),
+							in.ref);
+
+					if (!cs.ok()) return cs;
+			}
+
+			// Prepared weights must match the independent reference.
+			cs = check_prepared_weights(
+					as_const(buf->pw.wq.view()),
+					buf->pw.scale_w,
+					in.ref);
+
+			if (!cs.ok()) return cs;
+
+			// Compute the checksum only after validation succeeds.
+			if (op_scope) {
+					*checksum = checksum_f32(
+							as_const(buf->y.view()));
+			} else {
+					*checksum = checksum_i32(
+							as_const(buf->ws.acc.view()));
+			}
+
+			return Status{};
+		};
     auto record = [&](SampleKind kind, std::int64_t index, const OperatorCallInfo& info,
                       std::int64_t elapsed, const Status& cs) {
       SampleRecord r = base;
@@ -298,7 +343,6 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
       OperatorCallInfo info;
       std::int64_t elapsed = 0;
       Status cs = call(&info, &elapsed);
-      if (cs.ok() && w8) cs = check_prepared_weights(as_const(buf->pw.wq.view()), buf->pw.scale_w, in.ref);
       std::uint64_t checksum = 0;
       if (cs.ok()) cs = validate(info, &checksum);
       checksum_pre = checksum;
@@ -321,20 +365,41 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
       }
     }
     if (first.ok()) {  // validation_post (untimed)
-      OperatorCallInfo info;
-      std::int64_t elapsed = 0;
-      Status cs = call(&info, &elapsed);
-      std::uint64_t checksum = 0;
-      if (cs.ok()) cs = validate(info, &checksum);
-      if (cs.ok() && checksum != checksum_pre)
-        cs = Status{ErrorCode::kValidationFailed, 0, "validation.checksum_pre_post"};
-      SampleRecord r = record(SampleKind::kValidationPost, 0, info, elapsed, cs);
-      r.elapsed_ns = -1;
-      r.checksum = hex64(checksum);
-      r.correctness = cs.ok() ? Correctness::kPass : Correctness::kFail;
-      out->push_back(r);
-      note(cs);
-    }
+			OperatorCallInfo info;
+			std::int64_t elapsed = 0;
+
+			Status cs = call(&info, &elapsed);
+
+			std::uint64_t checksum = 0;
+
+			if (cs.ok()) cs = validate(info, &checksum);
+
+			const bool validated = cs.ok();
+
+			if (validated && checksum != checksum_pre) {
+				cs = Status{
+						ErrorCode::kValidationFailed,
+						0,
+						"validation.checksum_pre_post"
+				};
+			}
+
+			SampleRecord r = record(
+					SampleKind::kValidationPost,
+					0,
+					info,
+					elapsed,
+					cs);
+
+			r.elapsed_ns = -1;
+			r.checksum = validated ? hex64(checksum) : "";
+			r.correctness = cs.ok()
+													? Correctness::kPass
+													: Correctness::kFail;
+
+			out->push_back(r);
+			note(cs);
+		}
   }
 
   // ---- teardown_v1: T1 stop -> T2 release resources -> T3 placement.release (04 §2.3) ----
