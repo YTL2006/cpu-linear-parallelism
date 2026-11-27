@@ -687,7 +687,10 @@ def gitignore01(c):
 def runner_w101(c):
     art = c.tmp("art")
 
-    # Use FP32 only, avoiding the unfinished WP-B4 W8A8 oracle.
+    # Use FP32 to avoid depending on the WP-B4 W8A8 oracle.
+    # kNone with requested_p=2 is intentionally invalid.
+    # This reaches teardown through a Status-returning planner error,
+    # without depending on any unfinished kernel or job factory.
     header = order_lines(MAIN)[0]
 
     plan = write_lines(
@@ -697,13 +700,13 @@ def runner_w101(c):
             "\t".join([
                 "w1-first", "E1", "q",
                 "4", "4", "4",
-                "fp32", "direct", "none", "1",
+                "fp32", "direct", "none", "2",
                 "op", "0", "1", "0", "w1"
             ]),
             "\t".join([
                 "w1-second", "E1", "q",
                 "4", "4", "4",
-                "fp32", "direct", "none", "1",
+                "fp32", "direct", "none", "2",
                 "cp", "0", "1", "0", "w1"
             ]),
         ]
@@ -760,26 +763,45 @@ def runner_w101(c):
             "rejected injection creates no output"
         )
         return
-
+    if len(os.sched_getaffinity(0)) < 2:
+        raise pc.NotRun("requires at least two allowed CPUs")
     # Positive control without injection.
     rc, out = bench(c, *args("baseline"))
 
     c.check(
-        rc in (0, 77),
-        "baseline completes or reaches a stub (%d: %s)"
-        % (rc, out[-200:])
+        rc in (1, 77),
+        "baseline reaches planner error or stub (%d: %s)"
+        % (rc, out)
     )
+
+    if rc not in (1, 77):
+        return
 
     baseline = read_raw("baseline")
 
+    first_baseline = [
+        r for r in baseline
+        if r["config_id"] == "w1-first"
+    ]
+
+    second_baseline = [
+        r for r in baseline
+        if r["config_id"] == "w1-second"
+    ]
+
+    expected_plan_error = (
+        "not_implemented" if rc == 77
+        else "invalid_argument"
+    )
+
     c.check(
         any(
-            r["config_id"] == "w1-first"
-            and r["sample_kind"] == "setup_component"
+            r["sample_kind"] == "setup_component"
             and r["component"] == "plan"
-            for r in baseline
+            and r["error_code"] == expected_plan_error
+            for r in first_baseline
         ),
-        "baseline reaches the planner"
+        "first baseline configuration reaches expected planner error"
     )
 
     c.check(
@@ -789,6 +811,35 @@ def runner_w101(c):
         ),
         "baseline has no restore failure"
     )
+
+    c.check(
+        any(
+            r["sample_kind"] == "teardown"
+            for r in first_baseline
+        ),
+        "first baseline configuration reaches teardown"
+    )
+
+    # With WP-B2 implemented, an ordinary configuration error
+    # must not abort the entire session.
+    if rc == 1:
+        c.check(
+            any(
+                r["sample_kind"] == "setup_component"
+                and r["component"] == "plan"
+                and r["error_code"] == "invalid_argument"
+                for r in second_baseline
+            ),
+            "ordinary planner failure does not abort second configuration"
+        )
+
+        c.check(
+            any(
+                r["sample_kind"] == "teardown"
+                for r in second_baseline
+            ),
+            "second baseline configuration reaches teardown"
+        )
 
     # Inject one caller affinity restoration failure.
     rc, out = bench(
@@ -831,6 +882,38 @@ def runner_w101(c):
         bool(first)
         and all(r["status"] == "invalid" for r in first),
         "all first configuration records are invalid"
+    )
+
+    c.check(
+        any(
+            r["sample_kind"] == "setup_component"
+            and r["component"] == "plan"
+            and r["error_code"] == expected_plan_error
+            for r in first
+        ),
+        "original planner error is preserved"
+    )
+
+    c.check(
+        all(
+            r["sample_kind"] not in (
+                "validation_pre",
+                "validation_post",
+                "warmup",
+                "timed"
+            )
+            for r in first
+        ),
+        "planner failure prevents operator execution"
+    )
+
+    c.check(
+        not any(
+            r["sample_kind"] == "setup_component"
+            and r["component"] == "executor_start"
+            for r in first
+        ),
+        "planner failure prevents executor startup"
     )
 
     teardown = [
