@@ -12,6 +12,15 @@
 #include "probe_job.hpp"
 #include "test_harness.hpp"
 
+#include <memory>
+
+#include "bench/cleanup_guard.hpp"
+#include "cpulp/matrix.hpp"
+
+#if defined(CPULP_FAULT_INJECTION)
+#include "runtime/fault_injection.hpp"
+#endif
+
 namespace {
 int self_exit_code(const char* fixture) {
   char self[4096];
@@ -101,4 +110,144 @@ CPULP_CASE("SUPPORT-PROBE-01") {
   }
   job.fn(job.ctx, plan.regions[1]);         // a repeated region shows up as coverage 2
   CPULP_CHECK(!probe.all_covered_exactly_once());
+}
+
+
+CPULP_CASE("SUPPORT-RUNNER-W2-01") {
+#if !defined(CPULP_FAULT_INJECTION)
+  CPULP_TEST_NOT_WRITTEN(
+      "SUPPORT-RUNNER-W2-01 requires fault-injection observation hooks");
+#else
+  using namespace cpulp;
+
+  CpuSet original{};
+  Status st = get_current_thread_affinity(&original);
+  CPULP_CHECK_OK(st);
+  if (!st.ok()) return;
+
+  CpuMap map{};
+
+  for (int cpu = 0; cpu < CPU_SETSIZE && map.size < 2; ++cpu) {
+    if (CPU_ISSET(cpu, &original.bits)) {
+      map.cpu[map.size++] = cpu;
+    }
+  }
+
+  if (map.size < 2) {
+    CPULP_TEST_NOT_WRITTEN("requires at least two allowed CPUs");
+  }
+
+  struct InjectedException {};
+
+  struct TrackedBuffer {
+    std::unique_ptr<Executor>& executor;
+    CallerPlacement& placement;
+
+    bool& destroyed;
+    bool& correct_order;
+
+    int expected_cpu;
+    Matrix<float> y;
+
+    ~TrackedBuffer() noexcept {
+      CpuSet current{};
+      const Status st =
+          get_current_thread_affinity(&current);
+
+      destroyed = true;
+
+      correct_order =
+          executor == nullptr &&
+          testing::live_worker_threads() == 0 &&
+          placement.acquired() &&
+          st.ok() &&
+          cpu_set_equals_single(current, expected_cpu);
+    }
+  };
+
+  // Exercise both normal cleanup and exception unwinding.
+  for (bool inject_exception : {false, true}) {
+    bool destroyed = false;
+    bool correct_order = false;
+    bool caught = false;
+
+    CallerPlacement placement;
+    std::unique_ptr<Executor> executor;
+
+    auto buf = std::unique_ptr<TrackedBuffer>(
+        new TrackedBuffer{
+            executor,
+            placement,
+            destroyed,
+            correct_order,
+            map.cpu[0],
+            {}
+        });
+
+    CPULP_CHECK(testing::live_worker_threads() == 0);
+
+    try {
+      bench::CleanupGuard<TrackedBuffer> cleanup{
+          placement, executor, buf
+      };
+
+      st = placement.acquire(map, 2);
+      CPULP_CHECK_OK(st);
+      if (!st.ok()) return;
+
+      st = Matrix<float>::allocate(4, 4, 4, &buf->y);
+      CPULP_CHECK_OK(st);
+      if (!st.ok()) return;
+
+      st = make_executor(
+          ExecutorConfig{
+              ExecutorKind::kPool,
+              2,
+              AffinityPolicy::kPinAndVerify
+          },
+          &executor);
+
+      CPULP_CHECK_OK(st);
+      if (!st.ok()) return;
+
+      st = executor->start(placement);
+      CPULP_CHECK_OK(st);
+      if (!st.ok()) return;
+
+      CPULP_CHECK(testing::live_worker_threads() == 1);
+      CPULP_CHECK(placement.acquired());
+      CPULP_CHECK(!destroyed);
+
+      if (inject_exception) {
+        throw InjectedException{};
+      }
+
+      CPULP_CHECK_OK(cleanup.finish());
+
+    } catch (const InjectedException&) {
+      caught = true;
+    }
+
+    CPULP_CHECK(caught == inject_exception);
+
+    // T1: all workers must be stopped.
+    CPULP_CHECK(testing::live_worker_threads() == 0);
+
+    // T2: executor and buffer must be destroyed.
+    CPULP_CHECK(executor == nullptr);
+    CPULP_CHECK(buf == nullptr);
+    CPULP_CHECK(destroyed);
+    CPULP_CHECK(correct_order);
+
+    // T3: caller affinity must be restored.
+    CPULP_CHECK(!placement.acquired());
+
+    CpuSet after{};
+    st = get_current_thread_affinity(&after);
+
+    CPULP_CHECK_OK(st);
+    CPULP_CHECK(st.ok() &&
+                CPU_EQUAL(&original.bits, &after.bits));
+  }
+#endif
 }

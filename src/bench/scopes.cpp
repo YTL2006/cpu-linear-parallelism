@@ -10,6 +10,7 @@
 
 #include "bench/inputs.hpp"
 #include "bench/timing.hpp"
+#include "bench/cleanup_guard.hpp"
 #include "cpulp/executor.hpp"
 #include "cpulp/kernel_fp32.hpp"
 #include "cpulp/kernel_i8.hpp"
@@ -180,6 +181,8 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
   auto buf = std::make_unique<Buffers>();
   PartitionPlan plan;
 
+  CleanupGuard<Buffers> cleanup{placement, executor, buf};
+
   // ---- setup_v1 components (04 §2.5) ----
   const std::int64_t setup_t0 = now_ns();
   std::int64_t t0 = setup_t0;
@@ -336,15 +339,7 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
 
   // ---- teardown_v1: T1 stop -> T2 release resources -> T3 placement.release (04 §2.3) ----
   t0 = now_ns();
-  Status td;
-  if (executor) {
-    const Status s1 = executor->stop();
-    if (!s1.ok()) td = s1;
-  }
-  executor.reset();
-  buf.reset();
-  const Status s3 = placement.release();
-  if (td.ok() && !s3.ok()) td = s3;
+  const Status td = cleanup.finish();
   t1 = now_ns();
   {
     SampleRecord r = base;
@@ -354,18 +349,34 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
     set_error(&r, td);
     out->push_back(r);
   }
-  note(td);
+  const bool restore_failed =
+      td.code == ErrorCode::kAffinityRestoreFailed;
 
-  // 04 §2.7: any failure marks every sample of this configuration invalid (kept, not deleted);
-  // a NOT_IMPLEMENTED stub marks them not_run instead.
+  // A real affinity restore failure takes precedence over a stub.
+  if (restore_failed && (first.ok() || is_not_implemented(first))) {
+    first = td;
+  } else {
+    note(td);
+  }
+
+  // 04 §2.7: any failure marks every sample of this configuration invalid (kept, not deleted).
+  // A NOT_IMPLEMENTED stub marks them not_run only when no restore failure occurred.
   if (!first.ok()) {
     for (std::size_t i = first_row; i < out->size(); ++i) {
       SampleRecord& r = (*out)[i];
-      r.status = is_not_implemented(first) ? RecordStatus::kNotRun : RecordStatus::kInvalid;
-      if (r.error_code == "ok") set_error(&r, first);
+
+      r.status = is_not_implemented(first)
+                     ? RecordStatus::kNotRun
+                     : RecordStatus::kInvalid;
+
+      if (r.error_code == "ok") {
+        set_error(&r, first);
+      }
     }
   }
-  return first;
+
+  // Runner W1 must observe affinity restore failures even if an earlier step failed.
+  return restore_failed ? td : first;
 }
 
 }  // namespace cpulp::bench

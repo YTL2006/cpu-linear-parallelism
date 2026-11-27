@@ -105,7 +105,7 @@ endforeach()
 # ignored by e0_gate.py). tests/support/infra_cases.py, M1-R1 F01-F06, N01 and M1-R2 L1/L3/L4.
 foreach(id SUPPORT-FORMAL-01 SUPPORT-FORMAL-02 SUPPORT-FORMAL-03 SUPPORT-IMPORT-01 SUPPORT-PLATFORM-01 SUPPORT-CAMPAIGN-01
            SUPPORT-ORDER-01 SUPPORT-ORDER-02 SUPPORT-GATEBIN-01 SUPPORT-BVID-01
-           SUPPORT-GITIGNORE-01)
+           SUPPORT-GITIGNORE-01 SUPPORT-RUNNER-W1-01)
   add_test(NAME ${id}
     COMMAND ${_cpulp_launcher} ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/support/infra_cases.py
             --case ${id} --variant ${CPULP_PRESET_NAME} --build-dir ${CMAKE_BINARY_DIR})
@@ -114,7 +114,7 @@ foreach(id SUPPORT-FORMAL-01 SUPPORT-FORMAL-02 SUPPORT-FORMAL-03 SUPPORT-IMPORT-
 endforeach()
 
 # Infrastructure self-tests (label `support`; not E0 IDs, ignored by e0_gate.py).
-foreach(id SUPPORT-HARNESS-01 SUPPORT-GUARDED-01 SUPPORT-RNG-01 SUPPORT-PROBE-01)
+foreach(id SUPPORT-HARNESS-01 SUPPORT-GUARDED-01 SUPPORT-RNG-01 SUPPORT-PROBE-01 SUPPORT-RUNNER-W2-01)
   add_test(NAME ${id} COMMAND ${_cpulp_launcher} $<TARGET_FILE:support_selftest> --case ${id} --variant ${CPULP_PRESET_NAME})
   set_tests_properties(${id} PROPERTIES LABELS "support" SKIP_RETURN_CODE 77 TIMEOUT 120
                                         ENVIRONMENT "${_cpulp_test_env}")

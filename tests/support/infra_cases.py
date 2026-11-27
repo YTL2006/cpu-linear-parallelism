@@ -683,6 +683,315 @@ def gitignore01(c):
     c.check(unanchored_hits(["/core", "/core.[0-9]*", "*.pyc"], ["src/core/matrix.cpp"]) == [],
             "positive control: anchored patterns do not match src/core/")
 
+@case("SUPPORT-RUNNER-W1-01")
+def runner_w101(c):
+    art = c.tmp("art")
+
+    # Use FP32 to avoid depending on the WP-B4 W8A8 oracle.
+    # kNone with requested_p=2 is intentionally invalid.
+    # This reaches teardown through a Status-returning planner error,
+    # without depending on any unfinished kernel or job factory.
+    header = order_lines(MAIN)[0]
+
+    plan = write_lines(
+        os.path.join(art, "w1_plan.tsv"),
+        [
+            header,
+            "\t".join([
+                "w1-first", "E1", "q",
+                "4", "4", "4",
+                "fp32", "direct", "none", "2",
+                "op", "0", "1", "0", "w1"
+            ]),
+            "\t".join([
+                "w1-second", "E1", "q",
+                "4", "4", "4",
+                "fp32", "direct", "none", "2",
+                "cp", "0", "1", "0", "w1"
+            ]),
+        ]
+    )
+
+    def args(session, mode="e0"):
+        out = os.path.join(art, session)
+
+        return [
+            "--mode", mode,
+            *session_args(
+                art, out, plan, "w1", session, "r1"
+            )
+        ]
+
+    def read_raw(session):
+        path = os.path.join(
+            art, session, "raw", session + ".csv"
+        )
+
+        with open(path, newline="") as f:
+            return list(csv.DictReader(f))
+
+    # Injection must be rejected outside E0 mode.
+    rc, out = bench(
+        c, *args("reject-pilot", mode="pilot"),
+        "--e0-inject-affinity-restore", "1"
+    )
+
+    c.check(rc == 2, "pilot injection rejected")
+    c.check(
+        "requires mode e0, value 1, and a real run" in out,
+        "pilot rejected for the intended reason"
+    )
+    c.check(
+        not os.path.exists(os.path.join(art, "reject-pilot")),
+        "rejected pilot creates no output"
+    )
+
+    # Non-fault-injection builds must reject the option too.
+    if not build_info(c).get("fault_injection", False):
+        rc, out = bench(
+            c, *args("reject-release"),
+            "--e0-inject-affinity-restore", "1"
+        )
+
+        c.check(rc == 2, "non-fault build rejects injection")
+        c.check(
+            "requires CPULP_FAULT_INJECTION=ON" in out,
+            "non-fault build rejected for the intended reason"
+        )
+        c.check(
+            not os.path.exists(os.path.join(art, "reject-release")),
+            "rejected injection creates no output"
+        )
+        return
+    if len(os.sched_getaffinity(0)) < 2:
+        raise pc.NotRun("requires at least two allowed CPUs")
+    # Positive control without injection.
+    rc, out = bench(c, *args("baseline"))
+
+    c.check(
+        rc in (1, 77),
+        "baseline reaches planner error or stub (%d: %s)"
+        % (rc, out)
+    )
+
+    if rc not in (1, 77):
+        return
+
+    baseline = read_raw("baseline")
+
+    first_baseline = [
+        r for r in baseline
+        if r["config_id"] == "w1-first"
+    ]
+
+    second_baseline = [
+        r for r in baseline
+        if r["config_id"] == "w1-second"
+    ]
+
+    expected_plan_error = (
+        "not_implemented" if rc == 77
+        else "invalid_argument"
+    )
+
+    c.check(
+        any(
+            r["sample_kind"] == "setup_component"
+            and r["component"] == "plan"
+            and r["error_code"] == expected_plan_error
+            for r in first_baseline
+        ),
+        "first baseline configuration reaches expected planner error"
+    )
+
+    c.check(
+        all(
+            r["error_code"] != "affinity_restore_failed"
+            for r in baseline
+        ),
+        "baseline has no restore failure"
+    )
+
+    c.check(
+        any(
+            r["sample_kind"] == "teardown"
+            for r in first_baseline
+        ),
+        "first baseline configuration reaches teardown"
+    )
+
+    # With WP-B2 implemented, an ordinary configuration error
+    # must not abort the entire session.
+    if rc == 1:
+        c.check(
+            any(
+                r["sample_kind"] == "setup_component"
+                and r["component"] == "plan"
+                and r["error_code"] == "invalid_argument"
+                for r in second_baseline
+            ),
+            "ordinary planner failure does not abort second configuration"
+        )
+
+        c.check(
+            any(
+                r["sample_kind"] == "teardown"
+                for r in second_baseline
+            ),
+            "second baseline configuration reaches teardown"
+        )
+
+    # Inject one caller affinity restoration failure.
+    rc, out = bench(
+        c, *args("injected"),
+        "--e0-inject-affinity-restore", "1"
+    )
+
+    c.check(
+        rc == 1,
+        "restore failure invalidates session (%d: %s)"
+        % (rc, out)
+    )
+
+    if rc != 1:
+        return
+
+    rows = read_raw("injected")
+
+    first = [
+        r for r in rows
+        if r["config_id"] == "w1-first"
+    ]
+
+    second = [
+        r for r in rows
+        if r["config_id"] == "w1-second"
+    ]
+
+    # The first configuration must have entered setup.
+    c.check(
+        any(
+            r["sample_kind"] == "setup_component"
+            and r["component"] == "caller_affinity"
+            for r in first
+        ),
+        "first configuration entered setup"
+    )
+
+    c.check(
+        bool(first)
+        and all(r["status"] == "invalid" for r in first),
+        "all first configuration records are invalid"
+    )
+
+    c.check(
+        any(
+            r["sample_kind"] == "setup_component"
+            and r["component"] == "plan"
+            and r["error_code"] == expected_plan_error
+            for r in first
+        ),
+        "original planner error is preserved"
+    )
+
+    c.check(
+        all(
+            r["sample_kind"] not in (
+                "validation_pre",
+                "validation_post",
+                "warmup",
+                "timed"
+            )
+            for r in first
+        ),
+        "planner failure prevents operator execution"
+    )
+
+    c.check(
+        not any(
+            r["sample_kind"] == "setup_component"
+            and r["component"] == "executor_start"
+            for r in first
+        ),
+        "planner failure prevents executor startup"
+    )
+
+    teardown = [
+        r for r in first
+        if r["sample_kind"] == "teardown"
+    ]
+
+    c.check(
+        len(teardown) == 1,
+        "exactly one teardown record"
+    )
+
+    if teardown:
+        c.check(
+            teardown[0]["error_code"]
+            == "affinity_restore_failed",
+            "teardown records restore failure"
+        )
+
+    # The second configuration must never enter setup.
+    c.check(
+        len(second) == 1,
+        "exactly one skipped record for second configuration"
+    )
+
+    if second:
+        r = second[0]
+
+        c.check(
+            r["status"] == "not_run",
+            "second configuration is not_run"
+        )
+
+        c.check(
+            r["sample_kind"] == "validation_pre",
+            "second configuration has no setup or timed samples"
+        )
+
+        c.check(
+            r["error_code"] == "affinity_restore_failed",
+            "second configuration records abort reason"
+        )
+
+        c.check(
+            r["error_site"]
+            == "session.aborted_after_affinity_restore_failure",
+            "second configuration records session abort site"
+        )
+
+    # Verify the session manifest.
+    manifest_path = os.path.join(
+        art, "injected", "manifests", "injected.json"
+    )
+
+    with open(manifest_path) as f:
+        manifest = json.load(f)
+
+    c.check(
+        manifest["session_status"] == "invalid",
+        "manifest session_status is invalid"
+    )
+
+    c.check(
+        manifest["exit_code"] == 1,
+        "manifest exit_code is 1"
+    )
+
+    # Ensure the generated raw CSV still satisfies raw_v1.
+    raw_path = os.path.join(
+        art, "injected", "raw", "injected.csv"
+    )
+
+    rc, out = py("validate_raw.py", raw_path)
+
+    c.check(
+        rc == 0,
+        "raw_v1 validation passed: %s" % out[-200:]
+    )
 
 if __name__ == "__main__":
     pc.SELF_REL = "tests/support/infra_cases.py"
