@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 
+#include "bench/cleanup_guard.hpp"
 #include "bench/inputs.hpp"
 #include "bench/timing.hpp"
 #include "core/trace.hpp"
@@ -77,6 +78,7 @@ ReplayOutcome run_untimed_replay(const ConfigRow& row, const SessionContext& ses
   CallerPlacement placement;
   std::unique_ptr<Executor> executor;
   auto buf = std::make_unique<SequenceBuffers>();
+  CleanupGuard<SequenceBuffers> cleanup{placement, executor, buf};
   PartitionPlan plan{};
 
   Status st = placement.acquire(session.cpu_map, row.requested_p);
@@ -140,12 +142,7 @@ ReplayOutcome run_untimed_replay(const ConfigRow& row, const SessionContext& ses
     note(st);
   }
 
-  if (executor) {
-    note(executor->stop());
-  }
-  executor.reset();
-  buf.reset();
-  const Status restore_st = placement.release();
+  const Status restore_st = cleanup.finish();
   return ReplayOutcome{first, restore_st};
 }
 
@@ -172,6 +169,7 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
   CallerPlacement placement;
   std::unique_ptr<Executor> executor;
   std::unique_ptr<SequenceBuffers> buf;
+  CleanupGuard<SequenceBuffers> cleanup{placement, executor, buf};
   PartitionPlan plan{};
 
   std::string wait_policy;
@@ -266,20 +264,26 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
     have_seq_checksum = true;
   }
 
-  // Q8: executor stop (Pool shutdown/join)
+  // Q8: executor stop (Pool shutdown/join). If stop cannot prove workers have terminated,
+  // fail_stop immediately before releasing executor/buffers (04 §2.6, W2).
   if (executor) {
-    note(executor->stop());
+    const Status stop_st = executor->stop();
+    if (!stop_st.ok()) {
+      fail_stop(stop_st);
+    }
   }
 
-  // Q9: release executor, buffers, workspace, prepared weights
+  // Q9: release executor, buffers, workspace, prepared weights.
+  // Emit CPULP_TRACE("release") strictly between executor_stop_end (Q8) and
+  // affinity_restore (Q10) for E0-I-SCOPE-04, then delegate remaining T2/T3 cleanup
+  // to CleanupGuard::finish() (executor_ is already null so T1 is not repeated).
   CPULP_TRACE("release");
   executor.reset();
-  buf.reset();
 
-  // Q10: restore caller affinity and read back.
+  // Q9 (buffers) + Q10: restore caller affinity and read back.
   // Keep restore_st separate so a Q10 affinity restore failure is never masked by an earlier error
   // (Runner W1 must always observe kAffinityRestoreFailed and abort the session).
-  const Status restore_st = placement.release();
+  const Status restore_st = cleanup.finish();
 
   const std::int64_t t1 = now_ns();
   CPULP_TRACE("timer_end");
