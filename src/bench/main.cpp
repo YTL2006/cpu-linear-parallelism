@@ -37,6 +37,9 @@
 #include "bench/timing.hpp"
 #include "core/stub_hook.hpp"
 #include "cpulp/version.hpp"
+#if defined(CPULP_FAULT_INJECTION)
+#include "runtime/fault_injection.hpp"
+#endif
 
 #ifndef CPULP_SOURCE_DIR
 #error "CPULP_SOURCE_DIR must be defined by CMake"
@@ -64,7 +67,8 @@ const char* const kValueOptions[] = {
     "--campaign-id", "--session-id", "--day-id", "--time-window-id", "--manifest-id",
     "--source-rev", "--build-variant-id", "--binary-sha256", "--e0-group-id", "--e0-report",
     "--input-seed", "--cpu-map", "--cpu-map-id", "--build-info", "--platform-json", "--order-seed",
-    "--e0-inject-nonfinite", "--formal-authorization"};
+    "--e0-inject-nonfinite", "--e0-inject-affinity-restore",
+    "--formal-authorization"};
 // --dry-run-plan (no value, not allowed with formal): print the call list of the block and exit
 // 0 without creating any file or calling any WP function (M1-R1 F04 test seam).
 
@@ -78,6 +82,7 @@ void usage() {
                "         [--e0-report FILE] [--input-seed N] [--cpu-map 0,1,..] [--cpu-map-id ID]\n"
                "         [--build-info FILE] [--platform-json FILE] [--order-seed N]\n"
                "         [--e0-inject-nonfinite x-nan|x-inf|w-nan|w-inf]   (mode e0 only)\n"
+               "         [--e0-inject-affinity-restore 1]   (mode e0, fault-injection builds only)\n"
                "         [--dry-run-plan]   (not formal; prints the call list, writes nothing)\n"
                "       formal is started by scripts/run_campaign.py only: it requires --order and the\n"
                "         --formal-authorization ID that run_campaign.py issues after its preflight\n"
@@ -234,6 +239,21 @@ int run(int argc, char** argv) {
       std::fprintf(stderr, "cpulp_bench: bad --e0-inject-nonfinite value\n");
       return kExitUsage;
     }
+  }
+
+  if (args.has("--e0-inject-affinity-restore")) {
+    if (s.mode != cb::Mode::kE0 || args.dry_run_plan ||
+        args.get("--e0-inject-affinity-restore") != "1") {
+      std::fprintf(stderr,
+                   "cpulp_bench: --e0-inject-affinity-restore requires mode e0, value 1, and a real run\n");
+      return kExitUsage;
+    }
+
+#if !defined(CPULP_FAULT_INJECTION)
+    std::fprintf(stderr,
+                 "cpulp_bench: affinity restore injection requires CPULP_FAULT_INJECTION=ON\n");
+    return kExitUsage;
+#endif
   }
 
   // 3. Artifacts root and output directory (errata C1, 07 §5.2).
@@ -394,6 +414,13 @@ int run(int argc, char** argv) {
       pending.push_back(unrun_call_record(plan, call, s, &inputs, st));
     any_invalid = true;
   } else {
+  #if defined(CPULP_FAULT_INJECTION)
+    if (args.has("--e0-inject-affinity-restore")) {
+      cpulp::testing::FaultPlan fault{};
+      fault.fail_caller_restore = true;
+      cpulp::testing::set_fault_plan(fault);
+    }
+  #endif
     // Exactly one WP call per planned call (M1-R1 F04): no second loop over row.timed.
     for (std::size_t i = 0; i < plan.calls.size(); ++i) {
       g_state.current = i;
@@ -404,6 +431,36 @@ int run(int argc, char** argv) {
           row.scope == cb::Scope::kSequenceTotalV1
               ? cb::run_sequence_cell(row, s, inputs, call.sequence_index, call.execution_order, &pending)
               : cb::run_config(row, s, inputs, call.execution_order, &pending);
+
+      bool restore_failed = cs.code == cpulp::ErrorCode::kAffinityRestoreFailed;
+
+      const char* restore_code = cpulp::to_string(cpulp::ErrorCode::kAffinityRestoreFailed);
+
+      for(std::size_t j = g_state.first_pending_of_current; j < pending.size(); ++j) {
+        if(pending[j].error_code == restore_code) {
+          restore_failed = true;
+          break;
+        }
+      }
+      if(restore_failed) {
+        any_invalid = true;
+
+        for(std::size_t j = i + 1; j < plan.calls.size(); ++j) {
+          cb::SampleRecord r = unrun_call_record(
+              plan, plan.calls[j], s, &inputs, cpulp::Status{}
+          );
+
+          r.status = cb::RecordStatus::kNotRun;
+          r.error_code = restore_code;
+          r.error_site = "session.aborted_after_affinity_restore_failure";
+
+          pending.push_back(r);
+        }
+
+        break;
+      }
+
+
       if (cb::is_not_implemented(cs)) {
         if (pending.size() == g_state.first_pending_of_current)
           pending.push_back(unrun_call_record(plan, call, s, &inputs, cs));
@@ -412,14 +469,42 @@ int run(int argc, char** argv) {
       }
       if (!cs.ok()) any_invalid = true;
     }
+    #if defined(CPULP_FAULT_INJECTION)
+      if (args.has("--e0-inject-affinity-restore")) {
+        cpulp::testing::clear_fault_plan();
+      }
+    #endif
+    // 04 §2.4: verify block input immutability even after a session abort.
     const cpulp::Status vb = cb::verify_block_inputs(inputs);
     if (!vb.ok()) {
-      // 04 §2.4: input immutability violated -> the whole block is invalid.
+      const char* code = cpulp::to_string(vb.code);
+      const char* site = vb.site != nullptr ? vb.site : "";
+
       for (cb::SampleRecord& r : pending) {
+        // Calls skipped after an affinity restore failure contain no measurements.
+        if (r.status == cb::RecordStatus::kNotRun &&
+            r.error_site == "session.aborted_after_affinity_restore_failure") {
+          continue;
+        }
+
         r.status = cb::RecordStatus::kInvalid;
-        r.error_code = cpulp::to_string(vb.code);
-        r.error_site = vb.site;
+
+        if (r.error_code == "ok") {
+          r.error_code = code;
+          r.error_site = site;
+          r.sys_errno = vb.sys_errno;
+        } else {
+          // Preserve the original failure and append the block-level error.
+          if (!r.error_site.empty()) {
+            r.error_site += ";";
+          }
+
+          r.error_site += code;
+          r.error_site += ":";
+          r.error_site += site;
+        }
       }
+
       any_invalid = true;
     }
   }
