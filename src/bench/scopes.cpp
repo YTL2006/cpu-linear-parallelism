@@ -16,6 +16,7 @@
 #include "cpulp/kernel_i8.hpp"
 #include "cpulp/linear_operator.hpp"
 #include "cpulp/version.hpp"
+#include "core/trace.hpp"
 
 namespace cpulp::bench {
 
@@ -375,23 +376,56 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
     const char* wait_policy = executor->wait_policy();
     const char* sync_impl = executor->sync_impl_id();
 
-    // One call of the configured scope; only the timed region is inside t0..t1.
-    auto call = [&](OperatorCallInfo* info, std::int64_t* elapsed) -> Status {
-      Status cs;
-      if (op_scope) {
+    // One call of the configured scope.
+    auto call = [&](OperatorCallInfo* info,
+                    std::int64_t* elapsed) -> Status {
+    Status cs;
+
+    if (op_scope) {
+        CPULP_TRACE("timer_start");
         const std::int64_t a = now_ns();
-        cs = w8 ? linear_w8a8(xv, buf->pw, buf->y.view(), buf->ws, plan, *executor, info)
-                : linear_fp32(xv, wv, buf->y.view(), plan, *executor, info);
+
+        cs = w8 ? linear_w8a8(
+                    xv,
+                    buf->pw,
+                    buf->y.view(),
+                    buf->ws,
+                    plan,
+                    *executor,
+                    info)
+                : linear_fp32(
+                    xv,
+                    wv,
+                    buf->y.view(),
+                    plan,
+                    *executor,
+                    info);
+
         *elapsed = now_ns() - a;
+        CPULP_TRACE("timer_end");
+
         return cs;
-      }
-      cs = w8 ? prepare_compute_w8a8(xv, buf->pw, buf->ws, &info->scale_x)   // untimed (D-39)
-              : prepare_compute_fp32(buf->y.view());
-      if (!cs.ok()) return cs;
-      const std::int64_t a = now_ns();
-      cs = executor->run(job, &info->exec);
-      *elapsed = now_ns() - a;
-      return cs;
+    }
+
+    // Compute preparation is outside the timer (D-39).
+    cs = w8 ? prepare_compute_w8a8(
+                    xv,
+                    buf->pw,
+                    buf->ws,
+                    &info->scale_x)
+            : prepare_compute_fp32(buf->y.view());
+
+    if (!cs.ok()) return cs;
+
+    CPULP_TRACE("timer_start");
+    const std::int64_t a = now_ns();
+
+    cs = executor->run(job, &info->exec);
+
+    *elapsed = now_ns() - a;
+    CPULP_TRACE("timer_end");
+
+    return cs;
     };
     auto validate = [&](const OperatorCallInfo& info,
                     std::uint64_t* checksum) -> Status {
