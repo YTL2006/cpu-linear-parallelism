@@ -159,7 +159,15 @@ Status verify_block_inputs(const BlockInputs& in) {
 }
 
 Status run_config(const ConfigRow& row, const SessionContext& session, const BlockInputs& in,
-                  std::int64_t execution_order, std::vector<SampleRecord>* out) {
+                  std::int64_t execution_order, std::vector<SampleRecord>* out, PlacementEvidence* evidence) {
+  if (evidence != nullptr) {
+    *evidence = PlacementEvidence{};
+
+    if (session.cpu_map.size > 0) {
+      evidence->caller_requested_cpu =
+          session.cpu_map.cpu[0];
+    }
+  }
   if (row.scope != Scope::kOperatorPreallocatedV1 && row.scope != Scope::kComputePrequantizedV1)
     return Status{ErrorCode::kInvalidArgument, 0, "run_config.scope"};
   const std::size_t first_row = out->size();
@@ -323,16 +331,46 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
   // No SampleRecord construction or vector insertion is timed.
   const std::int64_t setup_elapsed =
       first.ok() ? t1 - setup_t0 : -1;
+    // W7: snapshot placement after the setup timer.
+  if (evidence != nullptr) {
+    evidence->acquire_status =
+        observations[0].status;
+
+    if (placement.acquired()) {
+      evidence->original_allowed =
+          placement.original_allowed();
+
+      evidence->caller_observed_cpu =
+          placement.caller_observed_cpu();
+    }
+
+    for (std::size_t i = 0;
+         i < observed_count;
+         ++i) {
+      const SetupObservation& obs =
+          observations[i];
+
+      if (obs.component ==
+          SetupComponent::kExecutorStart) {
+        evidence->start_status = obs.status;
+
+        if (obs.status.ok() && executor) {
+          evidence->start_report =
+              executor->worker_affinity_report();
+        }
+      }
+    }
+  }
 	// W5: hash prepared INT8 weights once, outside all timers.
 	if (have_prepared_weights) {
-		const ConstI8View wqv = as_const(buf->pw.wq.view());
+			const ConstI8View wqv = as_const(buf->pw.wq.view());
 
-		base.wq_hash = hex64(fnv1a64_logical(
-				wqv.data,
-				sizeof(std::int8_t),
-				wqv.rows,
-				wqv.cols,
-				wqv.ld));
+			base.wq_hash = hex64(fnv1a64_logical(
+							wqv.data,
+							sizeof(std::int8_t),
+							wqv.rows,
+							wqv.cols,
+							wqv.ld));
 	}
 
   // ---- materialize setup records (untimed) ----
@@ -427,6 +465,36 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
 
     return cs;
     };
+
+		    // W7: snapshot the report immediately after each call.
+    auto call_with_placement = [&](
+        SampleKind kind,
+        std::int64_t index,
+        OperatorCallInfo* info,
+        std::int64_t* elapsed) -> Status {
+
+      const Status cs = call(info, elapsed);
+
+      if (evidence != nullptr &&
+          row.executor == ExecutorKind::kSpawn) {
+        SpawnCallPlacement snapshot{};
+
+        snapshot.sample_kind = kind;
+        snapshot.sample_index = index;
+        snapshot.active_p = plan.active_p;
+        snapshot.status = cs;
+
+        if (cs.ok()) {
+          snapshot.report =
+              executor->worker_affinity_report();
+        }
+
+        evidence->spawn_calls.push_back(snapshot);
+      }
+
+      return cs;
+    };
+
     auto validate = [&](const OperatorCallInfo& info,
                     std::uint64_t* checksum) -> Status {
 			Status cs;
@@ -503,7 +571,7 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
     {  // validation_pre (untimed)
       OperatorCallInfo info;
       std::int64_t elapsed = 0;
-      Status cs = call(&info, &elapsed);
+      Status cs = call_with_placement(SampleKind::kValidationPre, 0, &info, &elapsed);
       std::uint64_t checksum = 0;
       if (cs.ok()) cs = validate(info, &checksum);
       checksum_pre = checksum;
@@ -520,7 +588,7 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
       for (int i = 0; i < count && first.ok(); ++i) {
         OperatorCallInfo info;
         std::int64_t elapsed = 0;
-        const Status cs = call(&info, &elapsed);
+        const Status cs = call_with_placement(kind, i, &info, &elapsed);
         out->push_back(record(kind, i, info, elapsed, cs));
         note(cs);
       }
@@ -529,7 +597,7 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
 			OperatorCallInfo info;
 			std::int64_t elapsed = 0;
 
-			Status cs = call(&info, &elapsed);
+			Status cs = call_with_placement(SampleKind::kValidationPost, 0, &info, &elapsed);
 
 			std::uint64_t checksum = 0;
 
@@ -564,9 +632,15 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
   }
 
   // ---- teardown_v1: T1 stop -> T2 release resources -> T3 placement.release (04 §2.3) ----
+  const bool was_acquired = placement.acquired();
+
   t0 = now_ns();
   const Status td = cleanup.finish();
   t1 = now_ns();
+
+  if (evidence != nullptr && was_acquired) {
+    evidence->release_status = td;
+  }
   {
     SampleRecord r = base;
     r.sample_kind = SampleKind::kTeardown;

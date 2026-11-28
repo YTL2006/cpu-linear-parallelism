@@ -121,7 +121,7 @@ foreach(id SUPPORT-HARNESS-01 SUPPORT-GUARDED-01 SUPPORT-RNG-01 SUPPORT-PROBE-01
 endforeach()
 
 # Runner W3 validation regression tests (not formal E0 evidence).
-foreach(id SUPPORT-RUNNER-W3-01 SUPPORT-RUNNER-W3-02 SUPPORT-RUNNER-W3-03)
+foreach(id SUPPORT-RUNNER-W3-01 SUPPORT-RUNNER-W3-02 SUPPORT-RUNNER-W3-03 SUPPORT-RUNNER-W7-01)
   add_test(NAME ${id}
     COMMAND ${_cpulp_launcher} $<TARGET_FILE:runner_validation_test>
             --case ${id} --variant ${CPULP_PRESET_NAME})

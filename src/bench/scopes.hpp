@@ -14,7 +14,9 @@
 #include "bench/raw_writer.hpp"
 #include "bench/types.hpp"
 #include "bench/validation.hpp"
+#include "bench/placement.hpp"
 #include "cpulp/matrix.hpp"
+
 
 namespace cpulp::bench {
 
@@ -50,7 +52,12 @@ Status verify_block_inputs(const BlockInputs& inputs);
 
 // Main-matrix configuration (op / cp scopes): setup -> validation_pre -> warmups -> timed ->
 // validation_post -> teardown. Appends its rows to *out. UNVERIFIED beyond the first stub.
-Status run_config(const ConfigRow& row, const SessionContext& session, const BlockInputs& inputs,
-                  std::int64_t execution_order, std::vector<SampleRecord>* out);
+Status run_config(
+    const ConfigRow& row,
+    const SessionContext& session,
+    const BlockInputs& inputs,
+    std::int64_t execution_order,
+    std::vector<SampleRecord>* out,
+    PlacementEvidence* evidence = nullptr);
 
 }  // namespace cpulp::bench
