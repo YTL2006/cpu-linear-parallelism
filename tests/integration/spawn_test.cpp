@@ -10,6 +10,7 @@
 #include "probe_job.hpp"
 
 #include "cpulp/affinity.hpp"
+#include "runner_placement_fixture.hpp"
 
 #include <memory>
 #include <array>
@@ -26,7 +27,6 @@
 #endif
 
 
-CPULP_CASE("E0-I-AFF-02") { CPULP_TEST_NOT_WRITTEN("WP-C2b (implementer A)"); }
 CPULP_CASE("E0-S-REPEAT-02") { CPULP_TEST_NOT_WRITTEN("WP-C2b (implementer A)"); }
 
 CPULP_CASE("E0-S-FAULT-03") {
@@ -1262,4 +1262,14 @@ CPULP_CASE("SELF-A-SPAWN-AFF-PUBLIC") {
 
 CPULP_CASE("SELF-A-SPAWN-REPEAT-PUBLIC") {
     run_spawn_probe_regression(8, 1000);
+}
+
+CPULP_CASE("E0-I-AFF-02") {
+    // Actual region execution and per-run worker
+    // affinity readback across different active_p.
+    run_spawn_probe_regression(4, 36);
+
+    // Runner captures each Spawn report and writes
+    // the placement evidence to JSONL.
+    cpulp::test::verify_runner_placement();
 }
