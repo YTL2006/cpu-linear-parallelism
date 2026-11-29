@@ -19,6 +19,7 @@
 
 #if defined(CPULP_FAULT_INJECTION)
 #include "runtime/fault_injection.hpp"
+#include "core/fault_bridge.hpp"
 #endif
 
 namespace {
@@ -249,5 +250,58 @@ CPULP_CASE("SUPPORT-RUNNER-W2-01") {
     CPULP_CHECK(st.ok() &&
                 CPU_EQUAL(&original.bits, &after.bits));
   }
+#endif
+}
+
+
+CPULP_CASE("SUPPORT-CORE-FAULT-01") {
+#if !defined(CPULP_FAULT_INJECTION)
+    CPULP_TEST_NOT_WRITTEN(
+        "Core fault bridge requires fault injection"
+    );
+#else
+    using namespace cpulp::detail;
+
+    // The initial state must be disabled.
+    CPULP_CHECK(!aligned_alloc_fault_enabled());
+
+    // Enable the allocation failure flag.
+    set_aligned_alloc_fault(true);
+
+    CPULP_CHECK(aligned_alloc_fault_enabled());
+
+    // Reading the flag must not consume it.
+    CPULP_CHECK(aligned_alloc_fault_enabled());
+
+    // Repeatedly setting the same state must be harmless.
+    set_aligned_alloc_fault(true);
+
+    CPULP_CHECK(aligned_alloc_fault_enabled());
+
+    // Disable the flag.
+    set_aligned_alloc_fault(false);
+
+    CPULP_CHECK(!aligned_alloc_fault_enabled());
+
+    // Repeatedly clearing the flag must also be harmless.
+    set_aligned_alloc_fault(false);
+
+    CPULP_CHECK(!aligned_alloc_fault_enabled());
+
+    // Verify that the flag can be reused.
+    for(int i = 0; i < 100; ++i) {
+        set_aligned_alloc_fault(true);
+
+        CPULP_CHECK(aligned_alloc_fault_enabled());
+
+        set_aligned_alloc_fault(false);
+
+        CPULP_CHECK(!aligned_alloc_fault_enabled());
+    }
+
+    // Leave the bridge in its default state.
+    set_aligned_alloc_fault(false);
+
+    CPULP_CHECK(!aligned_alloc_fault_enabled());
 #endif
 }
