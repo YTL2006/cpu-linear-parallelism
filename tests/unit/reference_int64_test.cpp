@@ -2,6 +2,7 @@
 // (03 §3.4). Not E0 IDs: run with  reference_int64_test --list / --case <ID>.
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "deterministic_rng.hpp"
@@ -98,4 +99,24 @@ CPULP_CASE("SELF-INT64-INVALID-01") {
   CPULP_EXPECT_CODE(int64_gemm_reference(x, w, acc, 3), ErrorCode::kInvalidStride);  // ld < N
   CPULP_EXPECT_CODE(int64_gemm_reference(ConstI8View{buf, 2, 3, 2}, w, acc, 4),
                     ErrorCode::kInvalidStride);  // xq.ld < xq.cols
+}
+
+// Review regressions (B4 review by A): int64 range guard and acc buffer size overflow.
+// Every case returns before reading or writing any element, so tiny buffers are enough.
+CPULP_CASE("SELF-INT64-REGRESS-01") {
+  std::int8_t buf[4] = {};
+  std::int64_t acc[4] = {5, 5, 5, 5};
+  // K = 2^49 > INT64_MAX / 16384 = 2^49 - 1: the sum could overflow int64.
+  const std::size_t k_too_big = std::size_t{1} << 49;
+  CPULP_EXPECT_CODE(int64_gemm_reference(ConstI8View{buf, 1, k_too_big, k_too_big},
+                                         ConstI8View{buf, k_too_big, 1, 1}, acc, 1),
+                    ErrorCode::kRangeViolation);
+
+  // acc buffer (M x N, stride ld): extent overflow and int64 byte overflow.
+  const std::size_t kSizeMax = std::numeric_limits<std::size_t>::max();
+  const ConstI8View x{buf, 2, 1, 1}, w{buf, 1, 1, 1};
+  CPULP_EXPECT_CODE(int64_gemm_reference(x, w, acc, kSizeMax), ErrorCode::kSizeOverflow);
+  CPULP_EXPECT_CODE(int64_gemm_reference(x, w, acc, std::size_t{1} << 61),
+                    ErrorCode::kSizeOverflow);  // extent 2^61 + 1 fits, * 8 bytes does not
+  CPULP_CHECK(acc[0] == 5 && acc[1] == 5);      // nothing written
 }

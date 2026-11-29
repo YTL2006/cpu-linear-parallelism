@@ -68,12 +68,13 @@ CPULP_CASE("SELF-TOL-NONFINITE-01") {
   CPULP_CHECK(rep.non_finite == 1 && rep.checked == 2);
 
   const float y_ok[2] = {1.0f, 1.0f};
+  // A broken reference (NaN in r or a) is rejected explicitly, never compared.
   const double r_nan[2] = {1.0, std::nan("")};
   CPULP_EXPECT_CODE(check_fp32_result(ConstF32View{y_ok, 1, 2, 2}, r_nan, a, 2, 3, false, &rep),
-                    ErrorCode::kValidationFailed);
+                    ErrorCode::kInvalidArgument);
   const double a_nan[2] = {std::nan(""), 1.0};
   CPULP_EXPECT_CODE(check_fp32_result(ConstF32View{y_ok, 1, 2, 2}, r, a_nan, 2, 3, false, &rep),
-                    ErrorCode::kValidationFailed);
+                    ErrorCode::kInvalidArgument);
 
   // Padded y with NaN padding and padded r / a (ldr = 3): only logical elements are checked.
   cpulp::test::GuardedMatrix<float> g(2, 2, 4, kNaN);
@@ -145,4 +146,50 @@ CPULP_CASE("SELF-TOL-START-01") {
   CPULP_EXPECT_CODE(check_fp32_result_from_start(ConstF32View{y, 1, 1, 1},
                                                  ConstF32View{y0_two, 1, 2, 2}, r, a, 1, 1, &rep),
                     ErrorCode::kInvalidShape);
+}
+
+// Review regressions (B4 review by A): K wrap-around, non-finite / negative references, and
+// reference-buffer extent / byte-size overflow. All rejected before any element is read.
+CPULP_CASE("SELF-TOL-REGRESS-01") {
+  ToleranceReport rep;
+  const float y[1] = {1.0f};
+  const float y0[1] = {1.0f};
+  const double r[1] = {1.0}, a[1] = {1.0};
+  const ConstF32View v{y, 1, 1, 1}, v0{y0, 1, 1, 1};
+  const std::size_t kSizeMax = std::numeric_limits<std::size_t>::max();
+
+  // 2*K and 2*K+2 wrap around in size_t; before the fix these slipped past the domain check.
+  CPULP_EXPECT_CODE(check_fp32_result(v, r, a, 1, kSizeMax / 2 + 1, false, &rep),
+                    ErrorCode::kInvalidArgument);  // 2K wraps to 0
+  CPULP_EXPECT_CODE(check_fp32_result(v, r, a, 1, kSizeMax, false, &rep),
+                    ErrorCode::kInvalidArgument);  // 2K wraps to SIZE_MAX - 1
+  CPULP_EXPECT_CODE(check_fp32_result_from_start(v, v0, r, a, 1, kSizeMax / 2, &rep),
+                    ErrorCode::kInvalidArgument);  // 2K + 2 wraps to 0
+  CPULP_EXPECT_CODE(check_fp32_result_from_start(v, v0, r, a, 1, kSizeMax, &rep),
+                    ErrorCode::kInvalidArgument);
+
+  // Infinite or negative references are rejected in both checkers (diff = bound = +Inf must
+  // never count as "within").
+  const double inf = std::numeric_limits<double>::infinity();
+  const double r_inf[1] = {inf}, a_inf[1] = {inf}, a_neg[1] = {-1.0};
+  CPULP_EXPECT_CODE(check_fp32_result(v, r_inf, a_inf, 1, 3, false, &rep),
+                    ErrorCode::kInvalidArgument);
+  CPULP_EXPECT_CODE(check_fp32_result(v, r, a_inf, 1, 3, false, &rep), ErrorCode::kInvalidArgument);
+  CPULP_EXPECT_CODE(check_fp32_result(v, r, a_neg, 1, 3, false, &rep), ErrorCode::kInvalidArgument);
+  CPULP_EXPECT_CODE(check_fp32_result_from_start(v, v0, r_inf, a_inf, 1, 3, &rep),
+                    ErrorCode::kInvalidArgument);
+  CPULP_EXPECT_CODE(check_fp32_result_from_start(v, v0, r, a_neg, 1, 3, &rep),
+                    ErrorCode::kInvalidArgument);
+
+  // Reference buffer layout (rows x cols with stride ldr): extent overflow and byte overflow.
+  const float y2[2] = {1.0f, 1.0f};
+  const ConstF32View v2{y2, 2, 1, 1};
+  CPULP_EXPECT_CODE(check_fp32_result(v2, r, a, kSizeMax, 3, false, &rep),
+                    ErrorCode::kSizeOverflow);  // (2-1)*SIZE_MAX + 1 overflows
+  CPULP_EXPECT_CODE(check_fp32_result(v2, r, a, std::size_t{1} << 61, 3, false, &rep),
+                    ErrorCode::kSizeOverflow);  // extent 2^61 + 1 fits, * sizeof(double) does not
+  // y view byte-size overflow: extent 2^62 + 1 fits, * sizeof(float) does not.
+  CPULP_EXPECT_CODE(
+      check_fp32_result(ConstF32View{y2, 2, 1, std::size_t{1} << 62}, r, a, 1, 3, false, &rep),
+      ErrorCode::kSizeOverflow);
 }

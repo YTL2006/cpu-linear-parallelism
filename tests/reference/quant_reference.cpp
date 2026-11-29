@@ -2,8 +2,12 @@
 // literally from 03 §3.1, §3.2 and §3.5 without reading the WP-A1 implementation.
 //
 // Choices the contract leaves to the reference (recorded in REVIEW.md):
-//  * Null pointers / null view data -> kInvalidArgument; view shape / stride / overflow
-//    errors come from required_extent.
+//  * Null pointers / null view data -> kInvalidArgument; view shape / stride / extent and
+//    byte-size overflow errors come from view_byte_range. The raw acc buffer of
+//    reference_dequantize is checked with required_extent(rows, cols, ld_acc) plus a
+//    byte-size check for int64.
+//  * reference_dequantize validates scale_x and scale_w individually (finite, > 0) before
+//    multiplying, so two negative scales cannot produce a "valid" positive product.
 //  * reference_quantize checks every logical x is finite before writing anything and
 //    returns kNonFiniteInput otherwise. The production quantizer does not have to (03 §3.2
 //    makes finite x a precondition); the oracle checks so it can never produce an
@@ -26,8 +30,8 @@ constexpr Status error(ErrorCode code, const char* site) noexcept { return Statu
 template <class T>
 Status check_view(const MatrixView<T>& v, const char* site) noexcept {
   if (v.data == nullptr) return error(ErrorCode::kInvalidArgument, site);
-  std::size_t extent = 0;
-  return required_extent(v.rows, v.cols, v.ld, &extent);
+  ByteRange range;
+  return view_byte_range(v, &range);  // extent and byte-size overflow
 }
 
 bool valid_scale(float s) noexcept { return std::isfinite(s) && s > 0.0f; }
@@ -89,16 +93,25 @@ Status reference_quantize(const ConstF32View& x, float scale, const I8View& q) n
   return Status{};
 }
 
-// 03 §3.5: scale_xw = scale_x * scale_w (float, finite and > 0), then
-// y = static_cast<float>(int32 acc) * scale_xw; any non-finite y -> kNonFiniteOutput.
+// 03 §3.5: scale_x and scale_w each finite and > 0; scale_xw = scale_x * scale_w (float,
+// finite and > 0), then y = static_cast<float>(int32 acc) * scale_xw; any non-finite y ->
+// kNonFiniteOutput.
 Status reference_dequantize(const std::int64_t* acc, std::size_t ld_acc, float scale_x,
                             float scale_w, const F32View& y) noexcept {
   constexpr const char* kSite = "reference.dequantize";
   if (acc == nullptr) return error(ErrorCode::kInvalidArgument, kSite);
-  const Status st = check_view(y, kSite);
+  Status st = check_view(y, kSite);
   if (!st.ok()) return st;
-  if (ld_acc < y.cols) return error(ErrorCode::kInvalidStride, kSite);
+  std::size_t acc_extent = 0;
+  st = required_extent(y.rows, y.cols, ld_acc, &acc_extent);  // ld_acc < cols -> kInvalidStride
+  if (!st.ok()) return st;
+  if (acc_extent > std::numeric_limits<std::size_t>::max() / sizeof(std::int64_t)) {
+    return error(ErrorCode::kSizeOverflow, kSite);
+  }
 
+  if (!valid_scale(scale_x) || !valid_scale(scale_w)) {
+    return error(ErrorCode::kInvalidScale, kSite);
+  }
   const float scale_xw = scale_x * scale_w;
   if (!valid_scale(scale_xw)) return error(ErrorCode::kInvalidScale, kSite);
 

@@ -213,3 +213,36 @@ CPULP_CASE("SELF-QREF-PIPELINE-01") {
   CPULP_CHECK(same_bits(y[2], 0x1.0781eap+0f));
   CPULP_CHECK(same_bits(y[3], 0x1.87bf46p-3f));
 }
+
+// Review regressions (B4 review by A): individual scale validation and buffer size overflow.
+CPULP_CASE("SELF-QREF-REGRESS-01") {
+  float y[2] = {7.0f, 7.0f};
+  const std::int64_t acc[2] = {1, 2};
+  // Two negative scales give a positive product; each scale must be rejected on its own.
+  CPULP_CHECK(-2.0f * -0.5f == 1.0f);
+  CPULP_EXPECT_CODE(reference_dequantize(acc, 2, -2.0f, -0.5f, F32View{y, 1, 2, 2}),
+                    ErrorCode::kInvalidScale);
+  CPULP_EXPECT_CODE(reference_dequantize(acc, 2, 1.0f, 0.0f, F32View{y, 1, 2, 2}),
+                    ErrorCode::kInvalidScale);
+  CPULP_EXPECT_CODE(reference_dequantize(acc, 2, kInf, 1.0f, F32View{y, 1, 2, 2}),
+                    ErrorCode::kInvalidScale);
+  CPULP_EXPECT_CODE(reference_dequantize(acc, 2, 1.0f, kNaN, F32View{y, 1, 2, 2}),
+                    ErrorCode::kInvalidScale);
+  CPULP_CHECK(y[0] == 7.0f && y[1] == 7.0f);  // nothing written
+
+  // Raw acc buffer (rows x cols, stride ld_acc): extent overflow and int64 byte overflow.
+  const std::size_t kSizeMax = std::numeric_limits<std::size_t>::max();
+  CPULP_EXPECT_CODE(reference_dequantize(acc, kSizeMax, 1.0f, 1.0f, F32View{y, 2, 1, 1}),
+                    ErrorCode::kSizeOverflow);
+  CPULP_EXPECT_CODE(
+      reference_dequantize(acc, std::size_t{1} << 61, 1.0f, 1.0f, F32View{y, 2, 1, 1}),
+      ErrorCode::kSizeOverflow);  // extent 2^61 + 1 fits, * 8 bytes does not
+
+  // Float view byte-size overflow (extent 2^62 + 1 fits, * sizeof(float) does not).
+  float s = 42.0f;
+  const ConstF32View huge{y, 2, 1, std::size_t{1} << 62};
+  CPULP_EXPECT_CODE(reference_symmetric_scale(huge, &s), ErrorCode::kSizeOverflow);
+  std::int8_t q[2] = {};
+  CPULP_EXPECT_CODE(reference_quantize(huge, 1.0f, I8View{q, 2, 1, 1}), ErrorCode::kSizeOverflow);
+  CPULP_CHECK(s == 42.0f);
+}
