@@ -11,6 +11,8 @@
 #include "int64_gemm.hpp"
 #include "quant_reference.hpp"
 #include "bench/cleanup_guard.hpp"
+#include "fp64_gemm.hpp"
+#include "fp32_tolerance.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -1108,6 +1110,550 @@ void verify_dequant_overflow() {
     );
 }
 
+// ============================================================
+// Independent FP64 reference and FP32 tolerance
+// ============================================================
+
+struct Fp32Reference {
+    std::vector<double> r;
+    std::vector<double> a;
+};
+
+bool build_fp32_reference(
+    const ConstF32View& x,
+    const ConstF32View& w,
+    Fp32Reference& ref
+) {
+    const std::size_t M = x.rows;
+    const std::size_t N = w.cols;
+
+    ref.r.resize(M*N);
+    ref.a.resize(M*N);
+
+    return checked(
+        reference::fp64_gemm_reference(
+            x,
+            w,
+            ref.r.data(),
+            ref.a.data(),
+            N
+        )
+    );
+}
+
+bool check_fp32_reference(
+    const ConstF32View& y,
+    const Fp32Reference& ref,
+    std::size_t K
+) {
+    reference::ToleranceReport report{};
+
+    const Status st =
+        reference::check_fp32_result(
+            y,
+            ref.r.data(),
+            ref.a.data(),
+            y.cols,
+            K,
+            K <= 64,
+            &report
+        );
+
+    if(!checked(st)) return false;
+
+    CPULP_CHECK(
+        report.checked == y.rows*y.cols
+    );
+
+    CPULP_CHECK(report.non_finite == 0);
+    CPULP_CHECK(report.gamma_violations == 0);
+    CPULP_CHECK(report.fixed_violations == 0);
+
+    return true;
+}
+
+std::vector<float> logical_values(
+    const ConstF32View& v
+) {
+    std::vector<float> values(v.rows*v.cols);
+
+    for(std::size_t i = 0; i < v.rows; i++){
+        std::memcpy(
+            values.data() + i*v.cols,
+            v.data + i*v.ld,
+            v.cols*sizeof(float)
+        );
+    }
+
+    return values;
+}
+
+// ============================================================
+// FP32 operator correctness / parity fixture
+// ============================================================
+
+void verify_fp32_fixture(
+    const Shape& shape,
+    bool padded,
+    bool check_parity
+) {
+    const std::size_t M = shape.m;
+    const std::size_t K = shape.k;
+    const std::size_t N = shape.n;
+
+    const std::size_t ldx =
+        K + (padded ? 5 : 0);
+
+    const std::size_t ldw =
+        N + (padded ? 7 : 0);
+
+    const std::size_t ldy =
+        N + (padded ? 9 : 0);
+
+    const float nan =
+        std::numeric_limits<float>::quiet_NaN();
+
+    GuardedMatrix<float> x(M, K, ldx, nan);
+    GuardedMatrix<float> w(K, N, ldw, nan);
+    GuardedMatrix<float> y(M, N, ldy, nan);
+
+    test::DeterministicRng rng(20261201);
+
+    rng.fill(x.view());
+    rng.fill(w.view());
+
+    const auto original_x = snapshot(x.cview());
+    const auto original_w = snapshot(w.cview());
+
+    Fp32Reference ref{};
+
+    if(!build_fp32_reference(
+        x.cview(),
+        w.cview(),
+        ref
+    )) return;
+
+    std::vector<float> baseline;
+
+    std::size_t parity_matches = 0;
+    std::size_t parity_mismatches = 0;
+
+    for_each_treatment(
+        shape,
+        [&](const PartitionPlan& plan,
+            Executor& executor){
+
+            fill_logical(y.view(), nan);
+
+            OperatorCallInfo info{};
+
+            if(!checked(
+                linear_fp32(
+                    x.cview(),
+                    w.cview(),
+                    y.view(),
+                    plan,
+                    executor,
+                    &info
+                )
+            )) return;
+
+            check_execution_info(
+                info.exec,
+                plan,
+                executor.kind()
+            );
+
+            CPULP_CHECK(info.scale_x == 0.0f);
+            CPULP_CHECK(info.scale_xw == 0.0f);
+
+            if(!check_fp32_reference(
+                y.cview(), ref, K
+            )) return;
+
+            check_unchanged(
+                x.cview(), original_x
+            );
+
+            check_unchanged(
+                w.cview(), original_w
+            );
+
+            CPULP_CHECK(x.intact());
+            CPULP_CHECK(w.intact());
+            CPULP_CHECK(y.intact());
+
+            if(!check_parity) return;
+
+            const auto current =
+                logical_values(y.cview());
+
+            // Direct / none / P1 is the first
+            // treatment in for_each_treatment().
+            if(baseline.empty()){
+                baseline = current;
+
+                CPULP_CHECK(
+                    executor.kind() ==
+                    ExecutorKind::kDirect
+                );
+
+                CPULP_CHECK(
+                    plan.kind ==
+                    PartitionKind::kNone
+                );
+
+                CPULP_CHECK(
+                    plan.requested_p == 1
+                );
+
+                return;
+            }
+
+            std::size_t mismatches = 0;
+
+            for(std::size_t i = 0;
+                i < current.size(); i++){
+                if(!same_bits(
+                    current[i],
+                    baseline[i]
+                )){
+                    mismatches++;
+                }
+            }
+
+            const bool match = mismatches == 0;
+
+            if(match){
+                parity_matches++;
+            } else {
+                parity_mismatches++;
+            }
+
+            test::note(
+                std::string("fp32_bitwise_parity=") +
+                (match ? "match" : "mismatch") +
+                " executor=" +
+                executor_name(executor.kind()) +
+                " partition=" +
+                partition_name(plan.kind) +
+                " P=" +
+                std::to_string(plan.requested_p) +
+                " shape=(" +
+                std::to_string(M) + "," +
+                std::to_string(K) + "," +
+                std::to_string(N) + ")" +
+                " mismatched_elements=" +
+                std::to_string(mismatches)
+            );
+
+            // Parity is diagnostic only.
+            // Numerical correctness was checked
+            // independently against FP64.
+        }
+    );
+
+    if(check_parity){
+        CPULP_CHECK(!baseline.empty());
+
+        CPULP_CHECK(
+            parity_matches + parity_mismatches > 0
+        );
+
+        test::note(
+            "FP32 parity summary: matches=" +
+            std::to_string(parity_matches) +
+            " mismatches=" +
+            std::to_string(parity_mismatches)
+        );
+
+        if(parity_mismatches != 0){
+            test::note(
+                "INVESTIGATION_REQUIRED: "
+                "FP32 bitwise parity mismatch"
+            );
+        }
+    }
+}
+
+// ============================================================
+// FP32 metadata and lifecycle errors
+// ============================================================
+
+void verify_fp32_errors() {
+    const Shape shape{9, 3, 11};
+
+    constexpr std::size_t M = 9;
+    constexpr std::size_t K = 3;
+    constexpr std::size_t N = 11;
+
+    const float nan =
+        std::numeric_limits<float>::quiet_NaN();
+
+    GuardedMatrix<float> x(M, K, K+3, nan);
+    GuardedMatrix<float> w(K, N, N+5, nan);
+    GuardedMatrix<float> y(M, N, N+7, nan);
+
+    test::DeterministicRng rng(20261202);
+
+    rng.fill(x.view());
+    rng.fill(w.view());
+
+    const auto original_x = snapshot(x.cview());
+    const auto original_w = snapshot(w.cview());
+
+    Fp32Reference ref{};
+
+    if(!build_fp32_reference(
+        x.cview(), w.cview(), ref
+    )) return;
+
+    for_each_treatment(
+        shape,
+        [&](const PartitionPlan& plan,
+            Executor& executor){
+
+            // ----------------------------------------
+            // A. Metadata error: wrong plan shape
+            // ----------------------------------------
+
+            fill_logical(y.view(), 77.0f);
+
+            const auto before_shape_error =
+                snapshot(y.cview());
+
+            PartitionPlan wrong_shape{};
+
+            if(!checked(
+                make_plan(
+                    Shape{M, K+1, N},
+                    plan.kind,
+                    plan.requested_p,
+                    &wrong_shape
+                )
+            )) return;
+
+            OperatorCallInfo info{};
+
+            CPULP_EXPECT_CODE(
+                linear_fp32(
+                    x.cview(),
+                    w.cview(),
+                    y.view(),
+                    wrong_shape,
+                    executor,
+                    &info
+                ),
+                ErrorCode::kInvalidPlan
+            );
+
+            check_unchanged(
+                y.cview(),
+                before_shape_error
+            );
+
+            CPULP_CHECK(y.intact());
+
+            // ----------------------------------------
+            // B. Metadata error: insufficient capacity
+            // ----------------------------------------
+
+            fill_logical(y.view(), -55.0f);
+
+            const auto before_capacity_error =
+                snapshot(y.cview());
+
+            PartitionPlan oversized{};
+
+            if(!checked(
+                make_plan(
+                    shape,
+                    PartitionKind::kM,
+                    executor.capacity()+1,
+                    &oversized
+                )
+            )) return;
+
+            CPULP_CHECK(
+                oversized.active_p >
+                executor.capacity()
+            );
+
+            CPULP_EXPECT_CODE(
+                linear_fp32(
+                    x.cview(),
+                    w.cview(),
+                    y.view(),
+                    oversized,
+                    executor,
+                    &info
+                ),
+                ErrorCode::kInvalidPlan
+            );
+
+            check_unchanged(
+                y.cview(),
+                before_capacity_error
+            );
+
+            CPULP_CHECK(y.intact());
+
+            // ----------------------------------------
+            // C. Executor error: not started
+            // ----------------------------------------
+
+            std::unique_ptr<Executor> unstarted;
+
+            if(!checked(
+                make_executor(
+                    ExecutorConfig{
+                        executor.kind(),
+                        executor.capacity(),
+                        AffinityPolicy::kPinAndVerify
+                    },
+                    &unstarted
+                )
+            )) return;
+
+            fill_logical(y.view(), 99.0f);
+
+            CPULP_EXPECT_CODE(
+                linear_fp32(
+                    x.cview(),
+                    w.cview(),
+                    y.view(),
+                    plan,
+                    *unstarted,
+                    &info
+                ),
+                ErrorCode::kExecutorNotStarted
+            );
+
+            // Logical Y is unspecified here.
+            // Only padding and canary are checked.
+            CPULP_CHECK(y.intact());
+
+            CPULP_CHECK_OK(unstarted->stop());
+
+            unstarted.reset();
+
+            // ----------------------------------------
+            // D. Ready executor: successful control
+            // ----------------------------------------
+
+            fill_logical(y.view(), nan);
+
+            if(!checked(
+                linear_fp32(
+                    x.cview(),
+                    w.cview(),
+                    y.view(),
+                    plan,
+                    executor,
+                    &info
+                )
+            )) return;
+
+            check_execution_info(
+                info.exec,
+                plan,
+                executor.kind()
+            );
+
+            if(!check_fp32_reference(
+                y.cview(), ref, K
+            )) return;
+
+            CPULP_CHECK(y.intact());
+
+            // ----------------------------------------
+            // E. Executor error: stopped
+            // ----------------------------------------
+
+            if(!checked(
+                executor.stop()
+            )) return;
+
+            fill_logical(y.view(), 33.0f);
+
+            CPULP_EXPECT_CODE(
+                linear_fp32(
+                    x.cview(),
+                    w.cview(),
+                    y.view(),
+                    plan,
+                    executor,
+                    &info
+                ),
+                ErrorCode::kExecutorStopped
+            );
+
+            // Again, logical Y is unspecified.
+            CPULP_CHECK(y.intact());
+
+            check_unchanged(
+                x.cview(), original_x
+            );
+
+            check_unchanged(
+                w.cview(), original_w
+            );
+
+            CPULP_CHECK(x.intact());
+            CPULP_CHECK(w.intact());
+        }
+    );
+
+    // --------------------------------------------
+    // F. Recovery with fresh, normally started
+    // executors after the lifecycle errors.
+    // --------------------------------------------
+
+    for_each_treatment(
+        shape,
+        [&](const PartitionPlan& plan,
+            Executor& executor){
+
+            fill_logical(y.view(), nan);
+
+            OperatorCallInfo info{};
+
+            if(!checked(
+                linear_fp32(
+                    x.cview(),
+                    w.cview(),
+                    y.view(),
+                    plan,
+                    executor,
+                    &info
+                )
+            )) return;
+
+            check_execution_info(
+                info.exec,
+                plan,
+                executor.kind()
+            );
+
+            check_fp32_reference(
+                y.cview(), ref, K
+            );
+
+            check_unchanged(
+                x.cview(), original_x
+            );
+
+            check_unchanged(
+                w.cview(), original_w
+            );
+
+            CPULP_CHECK(x.intact());
+            CPULP_CHECK(w.intact());
+            CPULP_CHECK(y.intact());
+        }
+    );
+}
+
 } // namespace
 
 // ============================================================
@@ -1116,15 +1662,58 @@ void verify_dequant_overflow() {
 // ============================================================
 
 CPULP_CASE("E0-I-OPF32-01") {
-    CPULP_TEST_NOT_WRITTEN("WP-A3 (owner A)");
+    const Shape shapes[] = {
+        {1, 13, 17},
+        {7, 13, 11},
+        {5, 9, 19},
+        {3, 1, 5}
+    };
+
+    for(const Shape& shape : shapes){
+        verify_fp32_fixture(
+            shape,
+            false,
+            false
+        );
+    }
 }
 
 CPULP_CASE("E0-I-OPF32-02") {
-    CPULP_TEST_NOT_WRITTEN("WP-A3 (owner A)");
+    const Shape shapes[] = {
+        {5, 9, 19},
+        {7, 13, 11}
+    };
+
+    for(const Shape& shape : shapes){
+        verify_fp32_fixture(
+            shape,
+            true,
+            false
+        );
+    }
 }
 
 CPULP_CASE("E0-I-OPF32-03") {
-    CPULP_TEST_NOT_WRITTEN("WP-A3 (owner A)");
+    const Shape shapes[] = {
+        {1, 13, 17},
+        {7, 13, 11},
+        {5, 9, 19},
+        {3, 1, 5}
+    };
+
+    for(const Shape& shape : shapes){
+        verify_fp32_fixture(
+            shape,
+            false,
+            true
+        );
+
+        verify_fp32_fixture(
+            shape,
+            true,
+            true
+        );
+    }
 }
 
 CPULP_CASE("E0-I-OPF32-04") {
@@ -1143,7 +1732,7 @@ CPULP_CASE("E0-I-OPF32-04") {
         {11.0f, 12.0f}
     };
 
-    [[maybe_unused]] const float expected[2][2] = {
+    const float expected[2][2] = {
         {58.0f, 64.0f},
         {139.0f, 154.0f}
     };
@@ -1167,23 +1756,280 @@ CPULP_CASE("E0-I-OPF32-04") {
         }
     }
 
-    // TODO: 建立 PartitionPlan。
-    // TODO: 建立並啟動 Executor。
-    // TODO: 呼叫 linear_fp32()。
-    // TODO: 停止 Executor，恢復 affinity。
-    // TODO: 比對 expected、檢查 padding/canary。
+        const Shape shape{2, 3, 2};
 
-    CPULP_TEST_NOT_WRITTEN(
-        "E0-I-OPF32-04 executor integration pending"
+    const float nan =
+        std::numeric_limits<float>::quiet_NaN();
+
+    const auto original_x =
+        snapshot(x.cview());
+
+    const auto original_w =
+        snapshot(w.cview());
+
+    Fp32Reference ref{};
+
+    if(!build_fp32_reference(
+        x.cview(), w.cview(), ref
+    )) return;
+
+    for_each_treatment(
+        shape,
+        [&](const PartitionPlan& plan,
+            Executor& executor){
+
+            // Dirty output before each call.
+            fill_logical(y.view(), nan);
+
+            OperatorCallInfo info{};
+
+            if(!checked(
+                linear_fp32(
+                    x.cview(),
+                    w.cview(),
+                    y.view(),
+                    plan,
+                    executor,
+                    &info
+                )
+            )) return;
+
+            check_execution_info(
+                info.exec,
+                plan,
+                executor.kind()
+            );
+
+            check_fp32_reference(
+                y.cview(), ref, shape.k
+            );
+
+            // These small integer products and sums
+            // are exactly representable in FP32.
+            for(std::size_t i = 0; i < shape.m; i++){
+                for(std::size_t j = 0;
+                    j < shape.n; j++){
+                    CPULP_CHECK(
+                        same_bits(
+                            y.at(i, j),
+                            expected[i][j]
+                        )
+                    );
+                }
+            }
+
+            check_unchanged(
+                x.cview(), original_x
+            );
+
+            check_unchanged(
+                w.cview(), original_w
+            );
+
+            CPULP_CHECK(x.intact());
+            CPULP_CHECK(w.intact());
+            CPULP_CHECK(y.intact());
+        }
     );
 }
 
 CPULP_CASE("E0-I-OPF32-05") {
-    CPULP_TEST_NOT_WRITTEN("WP-A3 (owner A)");
+    verify_fp32_errors();
 }
 
 CPULP_CASE("E0-I-OPF32-06") {
-    CPULP_TEST_NOT_WRITTEN("WP-A3 (owner A)");
+    const std::string tmp =
+        test::case_tmp_dir();
+
+    const std::string build =
+        test::build_dir();
+
+    CPULP_CHECK(!tmp.empty());
+    CPULP_CHECK(!build.empty());
+
+    if(tmp.empty() || build.empty()) return;
+
+    const std::string script =
+        tmp + "/verify_nonfinite.py";
+
+    const char* source = R"PY(
+import csv
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+art = Path(sys.argv[1])
+build = Path(sys.argv[2])
+src = Path(sys.argv[3])
+
+bench = build / "bin" / "cpulp_bench"
+
+allowed = sorted(os.sched_getaffinity(0))
+
+if not allowed:
+    raise RuntimeError("no allowed CPUs")
+
+# One caller CPU suffices for the Direct fixture.
+cpu_map = str(allowed[0])
+
+# Preserve the actual config-table schema.
+header = (
+    src / "configs" / "generated"
+    / "main_matrix_v1.tsv"
+).read_text().splitlines()[0]
+
+plan = art / "nonfinite_plan.tsv"
+
+rows = [
+    [
+        "opf32-nonfinite-op", "E1", "q",
+        "4", "4", "4",
+        "fp32", "direct", "none", "1",
+        "op", "1", "2", "0", "opf32-nonfinite"
+    ],
+    [
+        "opf32-nonfinite-cp", "E1", "q",
+        "4", "4", "4",
+        "fp32", "direct", "none", "1",
+        "cp", "1", "2", "0", "opf32-nonfinite"
+    ],
+]
+
+plan.write_text(
+    header + "\n" +
+    "\n".join("\t".join(r) for r in rows) +
+    "\n"
+)
+
+expected_configs = {
+    "opf32-nonfinite-op",
+    "opf32-nonfinite-cp",
+}
+
+for inject in (
+    "x-nan",
+    "x-inf",
+    "w-nan",
+    "w-inf",
+):
+    session = "opf32-" + inject
+    out = art / session
+
+    command = [
+        str(bench),
+        "--mode", "e0",
+        "--artifacts-root", str(art),
+        "--output-dir", str(out),
+        "--plan", str(plan),
+        "--block", "opf32-nonfinite",
+        "--session-id", session,
+        "--replicate-id", "r1",
+        "--cpu-map", cpu_map,
+        "--e0-inject-nonfinite", inject,
+    ]
+
+    result = subprocess.run(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=10,
+    )
+
+    print(result.stdout, end="")
+
+    # Exit 1 is an invalid session, not usage
+    # rejection (2) or a stub exit (77).
+    assert result.returncode == 1, (
+        inject, result.returncode, result.stdout
+    )
+
+    raw_path = (
+        out / "raw" / (session + ".csv")
+    )
+
+    manifest_path = (
+        out / "manifests" / (session + ".json")
+    )
+
+    with raw_path.open(newline="") as f:
+        raw = list(csv.DictReader(f))
+
+    # Every configuration must have an invalid row.
+    assert len(raw) == 2, (inject, raw)
+
+    assert {
+        r["config_id"] for r in raw
+    } == expected_configs
+
+    for row in raw:
+        assert row["status"] == "invalid", row
+
+        assert row["error_code"] == (
+            "non_finite_input"
+        ), row
+
+        assert row["error_site"] == (
+            "matrix.validate_finite"
+        ), row
+
+        assert row["sample_kind"] == (
+            "validation_pre"
+        ), row
+
+        assert row["sample_kind"] not in (
+            "warmup",
+            "timed",
+        ), row
+
+    with manifest_path.open() as f:
+        manifest = json.load(f)
+
+    assert manifest["mode"] == "e0", manifest
+
+    assert manifest["session_id"] == (
+        session
+    ), manifest
+
+    assert manifest["session_status"] == (
+        "invalid"
+    ), manifest
+
+    assert manifest["exit_code"] == 1, manifest
+
+    print("[PASS]", inject)
+
+print("OPF32-06: all four injections passed")
+)PY";
+
+    const bool written =
+        test::write_file(script, source);
+
+    CPULP_CHECK(written);
+
+    if(!written) return;
+
+    const std::string command =
+        test::shell_quote(test::python()) +
+        " -B " +
+        test::shell_quote(script) +
+        " " +
+        test::shell_quote(tmp) +
+        " " +
+        test::shell_quote(build) +
+        " " +
+        test::shell_quote(test::source_dir());
+
+    std::string output;
+
+    const int rc =
+        test::run_command(command, &output);
+
+    test::note(output);
+
+    CPULP_CHECK(rc == 0);
 }
 
 // ============================================================
