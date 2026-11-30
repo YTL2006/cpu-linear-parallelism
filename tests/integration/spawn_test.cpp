@@ -10,6 +10,14 @@
 #include "probe_job.hpp"
 
 #include "cpulp/affinity.hpp"
+#include "guarded_matrix.hpp"
+#include "fp64_gemm.hpp"
+#include "fp32_tolerance.hpp"
+#include "int64_gemm.hpp"
+#include "bench/cleanup_guard.hpp"
+
+#include <cstdint>
+#include <vector>
 
 #include <memory>
 #include <array>
@@ -27,7 +35,6 @@
 
 
 CPULP_CASE("E0-I-AFF-02") { CPULP_TEST_NOT_WRITTEN("WP-C2b (implementer A)"); }
-CPULP_CASE("E0-S-REPEAT-02") { CPULP_TEST_NOT_WRITTEN("WP-C2b (implementer A)"); }
 
 CPULP_CASE("E0-S-FAULT-03") {
 #if !defined(CPULP_FAULT_INJECTION)
@@ -1262,4 +1269,862 @@ CPULP_CASE("SELF-A-SPAWN-AFF-PUBLIC") {
 
 CPULP_CASE("SELF-A-SPAWN-REPEAT-PUBLIC") {
     run_spawn_probe_regression(8, 1000);
+}
+
+namespace {
+
+using namespace cpulp;
+
+// ============================================================
+// Mixed-job fixture
+// ============================================================
+
+struct MixedFixture {
+    Shape shape;
+    PartitionPlan plan{};
+
+    test::GuardedMatrix<float> x;
+    test::GuardedMatrix<float> w;
+    test::GuardedMatrix<float> y;
+
+    test::GuardedMatrix<std::int8_t> xq;
+    test::GuardedMatrix<std::int8_t> wq;
+    test::GuardedMatrix<std::int32_t> acc;
+
+    std::vector<double> ref_fp64;
+    std::vector<double> ref_abs;
+    std::vector<std::int64_t> ref_i64;
+
+    std::unique_ptr<test::ProbeJob> probe;
+
+    explicit MixedFixture(const Shape& s)
+        : shape(s),
+          x(s.m, s.k, s.k+3, 999.0f),
+          w(s.k, s.n, s.n+5, 888.0f),
+          y(s.m, s.n, s.n+7, 777.0f),
+          xq(s.m, s.k, s.k+3, std::int8_t{-128}),
+          wq(s.k, s.n, s.n+5, std::int8_t{-128}),
+          acc(s.m, s.n, s.n+7, std::int32_t{0x12345678}),
+          ref_fp64(s.m*s.n),
+          ref_abs(s.m*s.n),
+          ref_i64(s.m*s.n) {}
+};
+
+bool repeat_checked(Status st) {
+    CPULP_REQUIRE_IMPLEMENTED(st);
+    CPULP_CHECK_OK(st);
+    return st.ok();
+}
+
+template<typename T>
+std::vector<unsigned char> repeat_snapshot(
+    const MatrixView<const T>& v
+) {
+    std::vector<unsigned char> bytes(
+        v.rows*v.ld*sizeof(T)
+    );
+
+    std::memcpy(
+        bytes.data(),
+        v.data,
+        bytes.size()
+    );
+
+    return bytes;
+}
+
+template<typename T>
+void repeat_check_unchanged(
+    const MatrixView<const T>& v,
+    const std::vector<unsigned char>& before
+) {
+    const std::size_t bytes =
+        v.rows*v.ld*sizeof(T);
+
+    CPULP_CHECK(before.size() == bytes);
+
+    if(before.size() != bytes) return;
+
+    CPULP_CHECK(
+        std::memcmp(
+            v.data,
+            before.data(),
+            bytes
+        ) == 0
+    );
+}
+
+// ============================================================
+// FP32 input preparation
+// ============================================================
+
+void fill_mixed_fp32(
+    MixedFixture& f,
+    std::size_t iteration
+) {
+    const Shape& s = f.shape;
+
+    for(std::size_t i = 0; i < s.m; i++){
+        for(std::size_t k = 0; k < s.k; k++){
+            const int value =
+                static_cast<int>(
+                    (i*13 + k*7 + iteration) % 17
+                ) - 8;
+
+            f.x.at(i, k) =
+                static_cast<float>(value)*0.125f;
+        }
+    }
+
+    for(std::size_t k = 0; k < s.k; k++){
+        for(std::size_t j = 0; j < s.n; j++){
+            const int value =
+                static_cast<int>(
+                    (k*11 + j*5 + iteration) % 19
+                ) - 9;
+
+            f.w.at(k, j) =
+                static_cast<float>(value)*0.0625f;
+        }
+    }
+
+    // Version stamp: force Y[0][0] to identify
+    // this particular iteration exactly.
+    for(std::size_t k = 0; k < s.k; k++){
+        f.x.at(0, k) = 0.0f;
+    }
+
+    f.x.at(0, 0) =
+        static_cast<float>(iteration+1);
+
+    f.w.at(0, 0) = 1.0f;
+
+    // Raw kernel accumulates into Y.
+    // The caller must clear logical Y first.
+    for(std::size_t i = 0; i < s.m; i++){
+        for(std::size_t j = 0; j < s.n; j++){
+            f.y.at(i, j) = 0.0f;
+        }
+    }
+}
+
+// ============================================================
+// INT8 input preparation
+// ============================================================
+
+void fill_mixed_i8(
+    MixedFixture& f,
+    std::size_t iteration
+) {
+    const Shape& s = f.shape;
+
+    for(std::size_t i = 0; i < s.m; i++){
+        for(std::size_t k = 0; k < s.k; k++){
+            const int value =
+                static_cast<int>(
+                    (i*13 + k*7 + iteration) % 31
+                ) - 15;
+
+            f.xq.at(i, k) =
+                static_cast<std::int8_t>(value);
+        }
+    }
+
+    for(std::size_t k = 0; k < s.k; k++){
+        for(std::size_t j = 0; j < s.n; j++){
+            const int value =
+                static_cast<int>(
+                    (k*11 + j*5 + iteration) % 29
+                ) - 14;
+
+            f.wq.at(k, j) =
+                static_cast<std::int8_t>(value);
+        }
+    }
+
+    // Version stamp uses two valid symmetric
+    // INT8 elements. No logical element is -128.
+    for(std::size_t k = 0; k < s.k; k++){
+        f.xq.at(0, k) = 0;
+    }
+
+    const std::size_t low =
+        iteration % 127 + 1;
+
+    const std::size_t high =
+        iteration / 127 + 1;
+
+    f.xq.at(0, 0) =
+        static_cast<std::int8_t>(low);
+
+    f.xq.at(0, 1) =
+        static_cast<std::int8_t>(high);
+
+    f.wq.at(0, 0) = 1;
+    f.wq.at(1, 0) = 127;
+
+    // Expected acc[0][0] = iteration + 128.
+    for(std::size_t i = 0; i < s.m; i++){
+        for(std::size_t j = 0; j < s.n; j++){
+            f.acc.at(i, j) = 0;
+        }
+    }
+}
+
+// ============================================================
+// ProbeJob execution
+// ============================================================
+
+bool run_mixed_probe(
+    Executor& exec,
+    MixedFixture& f,
+    const CpuMap& map,
+    ExecutionInfo& info
+) {
+    f.probe->reset();
+
+    if(!repeat_checked(
+        exec.run(f.probe->job(), &info)
+    )) return false;
+
+    CPULP_CHECK(
+        f.probe->all_covered_exactly_once()
+    );
+
+    CPULP_CHECK(
+        f.probe->unmatched_regions() == 0
+    );
+
+    for(std::size_t r = 0;
+        r < f.plan.active_p; r++){
+
+        CPULP_CHECK(
+            f.probe->region(r).executions.load() == 1
+        );
+
+        CPULP_CHECK(
+            f.probe->region(r).cpu == map.cpu[r]
+        );
+    }
+
+    CPULP_CHECK(
+        pthread_equal(
+            f.probe->region(0).thread,
+            pthread_self()
+        ) != 0
+    );
+
+    for(std::size_t r = f.plan.active_p;
+        r < exec.capacity(); r++){
+
+        CPULP_CHECK(
+            f.probe->region(r).executions.load() == 0
+        );
+    }
+
+    return true;
+}
+
+// ============================================================
+// FP32 execution with independent FP64 oracle
+// ============================================================
+
+bool run_mixed_fp32(
+    Executor& exec,
+    MixedFixture& f,
+    std::size_t iteration,
+    ExecutionInfo& info
+) {
+    fill_mixed_fp32(f, iteration);
+
+    const auto before_x =
+        repeat_snapshot(f.x.cview());
+
+    const auto before_w =
+        repeat_snapshot(f.w.cview());
+
+    const Shape& s = f.shape;
+
+    if(!repeat_checked(
+        reference::fp64_gemm_reference(
+            f.x.cview(),
+            f.w.cview(),
+            f.ref_fp64.data(),
+            f.ref_abs.data(),
+            s.n
+        )
+    )) return false;
+
+    Fp32RegionArgs args{
+        f.x.cview(),
+        f.w.cview(),
+        f.y.view()
+    };
+
+    const ComputeJob job =
+        make_fp32_job(&args, &f.plan);
+
+    if(!repeat_checked(
+        exec.run(job, &info)
+    )) return false;
+
+    reference::ToleranceReport report{};
+
+    if(!repeat_checked(
+        reference::check_fp32_result(
+            f.y.cview(),
+            f.ref_fp64.data(),
+            f.ref_abs.data(),
+            s.n,
+            s.k,
+            true,
+            &report
+        )
+    )) return false;
+
+    CPULP_CHECK(report.checked == s.m*s.n);
+    CPULP_CHECK(report.non_finite == 0);
+    CPULP_CHECK(report.gamma_violations == 0);
+    CPULP_CHECK(report.fixed_violations == 0);
+
+    // Direct stale-output detector.
+    CPULP_CHECK(
+        f.y.at(0, 0) ==
+        static_cast<float>(iteration+1)
+    );
+
+    repeat_check_unchanged(
+        f.x.cview(), before_x
+    );
+
+    repeat_check_unchanged(
+        f.w.cview(), before_w
+    );
+
+    CPULP_CHECK(f.x.intact());
+    CPULP_CHECK(f.w.intact());
+    CPULP_CHECK(f.y.intact());
+
+    return true;
+}
+
+// ============================================================
+// INT8 execution with independent INT64 oracle
+// ============================================================
+
+bool run_mixed_i8(
+    Executor& exec,
+    MixedFixture& f,
+    std::size_t iteration,
+    ExecutionInfo& info
+) {
+    fill_mixed_i8(f, iteration);
+
+    const auto before_xq =
+        repeat_snapshot(f.xq.cview());
+
+    const auto before_wq =
+        repeat_snapshot(f.wq.cview());
+
+    const Shape& s = f.shape;
+
+    if(!repeat_checked(
+        reference::int64_gemm_reference(
+            f.xq.cview(),
+            f.wq.cview(),
+            f.ref_i64.data(),
+            s.n
+        )
+    )) return false;
+
+    I8RegionArgs args{
+        f.xq.cview(),
+        f.wq.cview(),
+        f.acc.view()
+    };
+
+    const ComputeJob job =
+        make_i8_job(&args, &f.plan);
+
+    if(!repeat_checked(
+        exec.run(job, &info)
+    )) return false;
+
+    // Exact INT32 accumulator vs INT64 oracle.
+    for(std::size_t i = 0; i < s.m; i++){
+        for(std::size_t j = 0; j < s.n; j++){
+
+            CPULP_CHECK(
+                static_cast<std::int64_t>(
+                    f.acc.at(i, j)
+                ) == f.ref_i64[i*s.n+j]
+            );
+        }
+    }
+
+    // Direct stale-output detector.
+    CPULP_CHECK(
+        f.acc.at(0, 0) ==
+        static_cast<std::int32_t>(iteration+128)
+    );
+
+    repeat_check_unchanged(
+        f.xq.cview(), before_xq
+    );
+
+    repeat_check_unchanged(
+        f.wq.cview(), before_wq
+    );
+
+    CPULP_CHECK(f.xq.intact());
+    CPULP_CHECK(f.wq.intact());
+    CPULP_CHECK(f.acc.intact());
+
+    return true;
+}
+
+// ============================================================
+// Shared execution / placement checks
+// ============================================================
+
+void check_mixed_execution(
+    Executor& exec,
+    const PartitionPlan& plan,
+    const CpuMap& map,
+    const ExecutionInfo& info
+) {
+    const std::size_t ap = plan.active_p;
+
+    CPULP_CHECK(info.status.ok());
+    CPULP_CHECK(info.cleanup_status.ok());
+
+    CPULP_CHECK(
+        info.requested_p == plan.requested_p
+    );
+
+    CPULP_CHECK(info.active_p == ap);
+
+    CPULP_CHECK(
+        info.threads_created == ap-1
+    );
+
+    CPULP_CHECK(
+        info.threads_joined == ap-1
+    );
+
+    CPULP_CHECK(info.generation == 0);
+
+    const WorkerAffinityReport& report =
+        exec.worker_affinity_report();
+
+    CPULP_CHECK(report.workers == ap-1);
+
+    CPULP_CHECK(
+        report.worker_requested_cpu[0] == -1
+    );
+
+    CPULP_CHECK(
+        report.worker_observed_cpu[0] == -1
+    );
+
+    for(std::size_t r = 1; r < ap; r++){
+        CPULP_CHECK(
+            report.worker_requested_cpu[r] ==
+            map.cpu[r]
+        );
+
+        CPULP_CHECK(
+            report.worker_observed_cpu[r] ==
+            map.cpu[r]
+        );
+    }
+
+    // Previous jobs may have had more participants.
+    // Their affinity metadata must not leak.
+    for(std::size_t r = ap;
+        r < kMaxParticipants; r++){
+
+        CPULP_CHECK(
+            report.worker_requested_cpu[r] == -1
+        );
+
+        CPULP_CHECK(
+            report.worker_observed_cpu[r] == -1
+        );
+    }
+
+#if defined(CPULP_FAULT_INJECTION)
+    CPULP_CHECK(
+        testing::live_worker_threads() == 0
+    );
+#endif
+
+    CpuSet current{};
+
+    const Status st =
+        get_current_thread_affinity(&current);
+
+    CPULP_CHECK_OK(st);
+
+    CPULP_CHECK(
+        st.ok() &&
+        cpu_set_equals_single(
+            current, map.cpu[0]
+        )
+    );
+}
+
+// ============================================================
+// One executor, 1,000 mixed jobs
+// ============================================================
+
+void run_spawn_mixed_regression(bool include_fp32) {
+    constexpr std::size_t capacity = 8;
+    constexpr std::size_t runs = 1000;
+
+    const std::size_t kinds =
+        include_fp32 ? 3 : 2;
+
+    CpuSet original{};
+
+    if(!repeat_checked(
+        get_current_thread_affinity(&original)
+    )) return;
+
+    CpuMap map{};
+
+    for(int cpu = 0;
+        cpu < CPU_SETSIZE && map.size < capacity;
+        cpu++){
+
+        if(CPU_ISSET(cpu, &original.bits)){
+            map.cpu[map.size++] = cpu;
+        }
+    }
+
+    if(map.size < capacity){
+        CPULP_TEST_NOT_WRITTEN(
+            "mixed Spawn regression requires "
+            "at least 8 allowed CPUs"
+        );
+    }
+
+    // Two independent shapes and output buffers.
+    using Buffers =
+        std::array<std::unique_ptr<MixedFixture>, 2>;
+
+    auto buffers = std::make_unique<Buffers>();
+
+    (*buffers)[0] =
+        std::make_unique<MixedFixture>(
+            Shape{9, 13, 17}
+        );
+
+    (*buffers)[1] =
+        std::make_unique<MixedFixture>(
+            Shape{11, 7, 19}
+        );
+
+    // Initialize plans before constructing ProbeJob.
+    // The plan's address remains stable.
+    for(auto& ptr : *buffers){
+        MixedFixture& f = *ptr;
+
+        if(!repeat_checked(
+            make_plan(
+                f.shape,
+                PartitionKind::kM,
+                1,
+                &f.plan
+            )
+        )) return;
+
+        f.probe =
+            std::make_unique<test::ProbeJob>(
+                &f.plan
+            );
+    }
+
+    // Preflight the FP32 factory before acquiring
+    // placement or starting the executor.
+    // Before B3 is implemented, the formal case
+    // correctly reports NOT_RUN here.
+    if(include_fp32){
+        MixedFixture& f = *(*buffers)[0];
+
+        Fp32RegionArgs args{
+            f.x.cview(),
+            f.w.cview(),
+            f.y.view()
+        };
+
+        const ComputeJob job =
+            make_fp32_job(&args, &f.plan);
+
+        if(!repeat_checked(
+            validate_job(job)
+        )) return;
+    }
+
+    CallerPlacement placement{};
+    std::unique_ptr<Executor> exec;
+
+    bench::CleanupGuard<Buffers> cleanup{
+        placement,
+        exec,
+        buffers
+    };
+
+    if(!repeat_checked(
+        placement.acquire(map, capacity)
+    )) return;
+
+    if(!repeat_checked(
+        make_executor(
+            ExecutorConfig{
+                ExecutorKind::kSpawn,
+                capacity,
+                AffinityPolicy::kPinAndVerify
+            },
+            &exec
+        )
+    )) return;
+
+    if(!repeat_checked(
+        exec->start(placement)
+    )) return;
+
+    // Deliberately reuse ExecutionInfo across jobs.
+    ExecutionInfo info{};
+
+    std::size_t completed = 0;
+
+    // dtype index:
+    // 0 = ProbeJob
+    // 1 = FP32
+    // 2 = INT8
+    std::array<std::size_t, 3> dtype_count{};
+    std::array<std::size_t, 2> buffer_count{};
+    std::array<std::size_t, 8> active_count{};
+
+    // Verify that each included dtype covers both
+    // partition kinds and every active P.
+    bool coverage[3][2][capacity]{};
+
+    bool buffer_coverage[3][2]{};
+
+    for(std::size_t i = 0; i < runs; i++){
+
+        const std::size_t kind_index =
+            i % kinds;
+
+        const std::size_t group =
+            i / kinds;
+
+        const std::size_t cycle =
+            group / capacity;
+
+        const std::size_t dtype =
+            include_fp32
+                ? kind_index
+                : (kind_index == 0 ? 0 : 2);
+
+        const std::size_t p =
+            1 + (group+kind_index) % capacity;
+
+        const std::size_t partition_index =
+            (group+kind_index+cycle) % 2;
+
+        const PartitionKind partition =
+            partition_index == 0
+                ? PartitionKind::kM
+                : PartitionKind::kN;
+
+        const std::size_t slot =
+            (group+kind_index+cycle/2) % 2;
+
+        MixedFixture& f = *(*buffers)[slot];
+
+        if(!repeat_checked(
+            make_plan(
+                f.shape,
+                partition,
+                p,
+                &f.plan
+            )
+        )) return;
+
+        if(!repeat_checked(
+            validate_plan(f.plan)
+        )) return;
+
+        CPULP_CHECK(f.plan.requested_p == p);
+        CPULP_CHECK(f.plan.active_p == p);
+
+        bool ok = false;
+
+        if(dtype == 0){
+            ok = run_mixed_probe(
+                *exec, f, map, info
+            );
+        } else if(dtype == 1){
+            ok = run_mixed_fp32(
+                *exec, f, i, info
+            );
+        } else {
+            ok = run_mixed_i8(
+                *exec, f, i, info
+            );
+        }
+
+        if(!ok){
+            test::note(
+                "mixed job failed at iteration=" +
+                std::to_string(i)
+            );
+
+            return;
+        }
+
+        check_mixed_execution(
+            *exec,
+            f.plan,
+            map,
+            info
+        );
+
+        ++completed;
+        ++dtype_count[dtype];
+        ++buffer_count[slot];
+        ++active_count[p-1];
+
+        coverage[dtype][partition_index][p-1] =
+            true;
+
+        buffer_coverage[dtype][slot] = true;
+    }
+
+    CPULP_CHECK(completed == runs);
+
+    // Check actual coverage, not just loop bounds.
+    for(std::size_t dtype = 0; dtype < 3; dtype++){
+
+        if(dtype == 1 && !include_fp32){
+            CPULP_CHECK(dtype_count[dtype] == 0);
+            continue;
+        }
+
+        CPULP_CHECK(dtype_count[dtype] > 0);
+
+        for(std::size_t part = 0; part < 2; part++){
+            for(std::size_t p = 0;
+                p < capacity; p++){
+
+                CPULP_CHECK(
+                    coverage[dtype][part][p]
+                );
+            }
+        }
+
+        for(std::size_t slot = 0; slot < 2; slot++){
+            CPULP_CHECK(
+                buffer_coverage[dtype][slot]
+            );
+        }
+    }
+
+    for(std::size_t p = 0; p < capacity; p++){
+        CPULP_CHECK(active_count[p] > 0);
+    }
+
+    CPULP_CHECK(buffer_count[0] > 0);
+    CPULP_CHECK(buffer_count[1] > 0);
+
+    CPULP_CHECK(
+        dtype_count[0] +
+        dtype_count[1] +
+        dtype_count[2] == runs
+    );
+
+    test::note(
+        "mixed jobs completed=" +
+        std::to_string(completed) +
+        " probe=" +
+        std::to_string(dtype_count[0]) +
+        " fp32=" +
+        std::to_string(dtype_count[1]) +
+        " i8=" +
+        std::to_string(dtype_count[2])
+    );
+
+    test::note(
+        "buffer0=" +
+        std::to_string(buffer_count[0]) +
+        " buffer1=" +
+        std::to_string(buffer_count[1])
+    );
+
+    // Verify both fixtures, including any buffer
+    // that was inactive during the final job.
+    for(const auto& ptr : *buffers){
+        CPULP_CHECK(ptr->x.intact());
+        CPULP_CHECK(ptr->w.intact());
+        CPULP_CHECK(ptr->y.intact());
+        CPULP_CHECK(ptr->xq.intact());
+        CPULP_CHECK(ptr->wq.intact());
+        CPULP_CHECK(ptr->acc.intact());
+    }
+
+    // Stop before releasing any fixture.
+    if(!repeat_checked(exec->stop())) return;
+
+    CpuSet after_stop{};
+
+    if(!repeat_checked(
+        get_current_thread_affinity(&after_stop)
+    )) return;
+
+    CPULP_CHECK(
+        cpu_set_equals_single(
+            after_stop, map.cpu[0]
+        )
+    );
+
+    CPULP_CHECK_OK(cleanup.finish());
+
+    CPULP_CHECK(exec == nullptr);
+    CPULP_CHECK(buffers == nullptr);
+
+#if defined(CPULP_FAULT_INJECTION)
+    CPULP_CHECK(
+        testing::live_worker_threads() == 0
+    );
+#endif
+
+    CpuSet restored{};
+
+    if(!repeat_checked(
+        get_current_thread_affinity(&restored)
+    )) return;
+
+    CPULP_CHECK(
+        CPU_EQUAL(
+            &original.bits,
+            &restored.bits
+        )
+    );
+}
+
+} // namespace
+
+// ============================================================
+// Mixed Spawn acceptance cases
+// ============================================================
+
+CPULP_CASE("SELF-A-SPAWN-MIXED-I8") {
+    run_spawn_mixed_regression(false);
+}
+
+CPULP_CASE("E0-S-REPEAT-02") {
+    run_spawn_mixed_regression(true);
 }
