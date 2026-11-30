@@ -60,9 +60,81 @@ std::vector<std::string> split_csv_row(const std::string& line) {
   return cols;
 }
 
+void run_rel01(bool smoke) {
+  using namespace cpulp;
+
+  const std::string bench_exe = find_bench_exe();
+
+  CPULP_CHECK(!bench_exe.empty());
+
+  if (bench_exe.empty()) {
+    return;
+  }
+
+  const std::string tmp = test::case_tmp_dir();
+
+  CPULP_CHECK(!tmp.empty());
+
+  if (tmp.empty()) {
+    return;
+  }
+
+  const std::string source = test::source_dir();
+
+  const std::string script =
+      source + "/tests/integration/release_main.py";
+
+  const std::string cmd =
+      test::shell_quote(test::python()) +
+      " -B " +
+      test::shell_quote(script) + " " +
+      test::shell_quote(tmp) + " " +
+      test::shell_quote(source) + " " +
+      test::shell_quote(bench_exe) + " " +
+      (smoke ? "smoke" : "full");
+
+  std::string output;
+
+  const int rc = test::run_command(cmd, &output);
+
+  test::note(output);
+
+  if (rc == kExitNotImplemented) {
+    if (smoke) {
+      // B4 and W8A8 are already implemented.
+      // An unexpected stub here is a failure.
+      CPULP_CHECK(false);
+      return;
+    }
+
+    CPULP_TEST_NOT_WRITTEN(
+        "REL-01 waiting on core modules "
+        "or sufficient CPU allocation"
+    );
+  }
+
+  CPULP_CHECK(rc == 0);
+}
+
 }  // namespace
 
-CPULP_CASE("E0-I-REL-01") { CPULP_TEST_NOT_WRITTEN("WP-0 (owner A)"); }
+CPULP_CASE("E0-I-REL-01") {
+  const std::string variant =
+      cpulp::test::variant();
+
+  if (variant != "release-portable" &&
+      variant != "release-avx2") {
+    CPULP_TEST_NOT_WRITTEN(
+        "REL-01 requires a release candidate build"
+    );
+  }
+
+  run_rel01(false);
+}
+
+CPULP_CASE("SELF-A-REL01-W8") {
+  run_rel01(true);
+}
 
 CPULP_CASE("E0-I-REL-02") {
   cpulp::CpuSet allowed_set{};

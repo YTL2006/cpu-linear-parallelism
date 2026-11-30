@@ -119,3 +119,12 @@ foreach(id SUPPORT-HARNESS-01 SUPPORT-GUARDED-01 SUPPORT-RNG-01 SUPPORT-PROBE-01
   set_tests_properties(${id} PROPERTIES LABELS "support" SKIP_RETURN_CODE 77 TIMEOUT 120
                                         ENVIRONMENT "${_cpulp_test_env}")
 endforeach()
+
+# Full main-matrix release acceptance has real large shapes.
+# Keep a bounded watchdog without changing other E0 cases.
+set_tests_properties(E0-I-REL-01 PROPERTIES
+  TIMEOUT 1860
+  RUN_SERIAL TRUE)
+
+set_property(TEST E0-I-REL-01 APPEND PROPERTY
+  ENVIRONMENT "CPULP_TEST_TIMEOUT_S=1800")
