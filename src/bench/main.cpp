@@ -24,6 +24,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include <memory>
 
 #include "bench/artifacts.hpp"
 #include "bench/block_plan.hpp"
@@ -35,6 +36,7 @@
 #include "bench/sequence.hpp"
 #include "bench/sha256.hpp"
 #include "bench/timing.hpp"
+#include "bench/placement.hpp"
 #include "core/stub_hook.hpp"
 #include "cpulp/version.hpp"
 #if defined(CPULP_FAULT_INJECTION)
@@ -362,12 +364,16 @@ int run(int argc, char** argv) {
     std::fprintf(stderr, "cpulp_bench: REJECT cannot create %s exclusively (exists?)\n", raw_path.c_str());
     return kExitUsage;
   }
-  std::FILE* placement = std::fopen(placement_path.c_str(), "wx");
-  if (placement == nullptr) {
-    std::fprintf(stderr, "cpulp_bench: cannot create %s exclusively\n", placement_path.c_str());
+  std::unique_ptr<std::FILE, decltype(&std::fclose)> placement_file( std::fopen(placement_path.c_str(), "wx"), &std::fclose);
+
+  if (!placement_file) {
+    std::fprintf(
+        stderr,
+        "cpulp_bench: cannot create %s exclusively\n",
+        placement_path.c_str());
+
     return kExitUsage;
-  }
-  std::fclose(placement);   // WP-C1/C2 add CallerPlacement / WorkerAffinityReport records
+  }   // WP-C1/C2 add CallerPlacement / WorkerAffinityReport records
 
   std::vector<cb::SampleRecord> pending;
   cb::BlockInputs inputs;
@@ -427,10 +433,38 @@ int run(int argc, char** argv) {
       g_state.first_pending_of_current = pending.size();
       const cb::PlannedCall& call = plan.calls[i];
       const cb::ConfigRow& row = rows[call.row];
+            cb::PlacementEvidence evidence{};
+
+      const bool is_sequence =
+          row.scope == cb::Scope::kSequenceTotalV1;
+
       const cpulp::Status cs =
-          row.scope == cb::Scope::kSequenceTotalV1
-              ? cb::run_sequence_cell(row, s, inputs, call.sequence_index, call.execution_order, &pending)
-              : cb::run_config(row, s, inputs, call.execution_order, &pending);
+          is_sequence
+              ? cb::run_sequence_cell(
+                    row,
+                    s,
+                    inputs,
+                    call.sequence_index,
+                    call.execution_order,
+                    &pending)
+              : cb::run_config(
+                    row,
+                    s,
+                    inputs,
+                    call.execution_order,
+                    &pending,
+                    &evidence);
+
+      cpulp::Status placement_st{};
+
+      if (!is_sequence) {
+        placement_st = cb::write_placement(
+            placement_file.get(),
+            row,
+            s,
+            call.execution_order,
+            evidence);
+      }
 
       bool restore_failed = cs.code == cpulp::ErrorCode::kAffinityRestoreFailed;
 
@@ -460,6 +494,67 @@ int run(int argc, char** argv) {
         break;
       }
 
+      // W7: a session with missing placement evidence
+      // must not be accepted as a complete measurement.
+      if (!placement_st.ok()) {
+        any_invalid = true;
+
+        const char* code =
+            cpulp::to_string(placement_st.code);
+
+        const char* site =
+            placement_st.site != nullptr
+                ? placement_st.site
+                : "";
+
+        std::fprintf(
+            stderr,
+            "cpulp_bench: placement sidecar failed: %s\n",
+            site);
+
+        // Invalidate the current configuration.
+        for (std::size_t j =
+                 g_state.first_pending_of_current;
+             j < pending.size();
+             ++j) {
+          cb::SampleRecord& r = pending[j];
+
+          r.status = cb::RecordStatus::kInvalid;
+
+          if (r.error_code == "ok") {
+            r.error_code = code;
+            r.error_site = site;
+            r.sys_errno = placement_st.sys_errno;
+          } else {
+            r.error_site += ";";
+            r.error_site += code;
+            r.error_site += ":";
+            r.error_site += site;
+          }
+        }
+
+        // Remaining configurations are not executed.
+        for (std::size_t j = i + 1;
+             j < plan.calls.size();
+             ++j) {
+          cb::SampleRecord r =
+              unrun_call_record(
+                  plan,
+                  plan.calls[j],
+                  s,
+                  &inputs,
+                  cpulp::Status{});
+
+          r.status = cb::RecordStatus::kNotRun;
+          r.error_code = code;
+          r.error_site =
+              "session.aborted_after_placement_write_failure";
+
+          pending.push_back(r);
+        }
+
+        break;
+      }
 
       if (cb::is_not_implemented(cs)) {
         if (pending.size() == g_state.first_pending_of_current)
@@ -510,6 +605,15 @@ int run(int argc, char** argv) {
   }
   flush_pending();
   (void)writer.close();
+
+  if (std::fclose(placement_file.release()) != 0) {
+    std::fprintf(
+        stderr,
+        "cpulp_bench: cannot close placement sidecar\n");
+
+    any_invalid = true;
+  }
+
   g_state.active = false;
   mi.session = g_state.session;
   mi.end_utc = cb::utc_now_iso8601();

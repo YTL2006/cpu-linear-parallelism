@@ -58,6 +58,7 @@ tests/unit/config_*	A	B	WP-0	-
 tests/unit/raw_*	A	B	WP-0	-
 tests/unit/sha256_*	A	B	WP-0	M1 addition (E0-U-SHA-01)
 tests/unit/compute_job_*	A	B;C	WP-0;WP-B3;WP-A2;WP-C2a	M1 addition: E0-U-JOB cases span the B3/A2/C2a factories
+tests/unit/runner_validation_test.cpp	A	B;C	WP-0	Runner Phase 2 validation regression tests (W3)
 tests/integration/operator_*	A	C	WP-A3	-
 tests/integration/executor_*	C	A	WP-C2a;WP-C2b;WP-C3	shared cross-executor cases (incl. their Spawn variants) stay with C
 tests/integration/spawn_*	A	C	WP-C2b	spawn_test.cpp: E0-I-AFF-02, E0-S-REPEAT-02, E0-S-FAULT-03

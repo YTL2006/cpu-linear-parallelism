@@ -16,6 +16,7 @@
 #include "cpulp/kernel_i8.hpp"
 #include "cpulp/linear_operator.hpp"
 #include "cpulp/version.hpp"
+#include "core/trace.hpp"
 
 namespace cpulp::bench {
 
@@ -158,14 +159,22 @@ Status verify_block_inputs(const BlockInputs& in) {
 }
 
 Status run_config(const ConfigRow& row, const SessionContext& session, const BlockInputs& in,
-                  std::int64_t execution_order, std::vector<SampleRecord>* out) {
+                  std::int64_t execution_order, std::vector<SampleRecord>* out, PlacementEvidence* evidence) {
+  if (evidence != nullptr) {
+    *evidence = PlacementEvidence{};
+
+    if (session.cpu_map.size > 0) {
+      evidence->caller_requested_cpu =
+          session.cpu_map.cpu[0];
+    }
+  }
   if (row.scope != Scope::kOperatorPreallocatedV1 && row.scope != Scope::kComputePrequantizedV1)
     return Status{ErrorCode::kInvalidArgument, 0, "run_config.scope"};
   const std::size_t first_row = out->size();
   const bool w8 = row.dtype == DType::kW8A8;
   const bool op_scope = row.scope == Scope::kOperatorPreallocatedV1;
   const Shape& s = in.shape;
-  const SampleRecord base = base_record(row, session, &in, execution_order);
+  SampleRecord base = base_record(row, session, &in, execution_order);
   Status first;
   auto note = [&first](const Status& st) {
     if (first.ok() && !st.ok()) first = st;
@@ -184,57 +193,214 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
   CleanupGuard<Buffers> cleanup{placement, executor, buf};
 
   // ---- setup_v1 components (04 §2.5) ----
+  // W4: capture lightweight observations during setup.
+  // Materialize SampleRecords only after the setup timer ends.
+  struct SetupObservation {
+    SetupComponent component;
+    std::int64_t elapsed;
+    Status status;
+  };
+
+  SetupObservation observations[5]{};
+  std::size_t observed_count = 0;
+	bool have_prepared_weights = false;
+
+  auto remember_setup = [&](SetupComponent component,
+                            std::int64_t elapsed,
+                            const Status& status) {
+    observations[observed_count++] = {
+        component,
+        elapsed,
+        status
+    };
+
+    note(status);
+  };
+
   const std::int64_t setup_t0 = now_ns();
+
   std::int64_t t0 = setup_t0;
-  Status st = placement.acquire(session.cpu_map, row.requested_p);                  // S0
+
+  // S0: caller affinity.
+  Status st = placement.acquire(
+      session.cpu_map,
+      row.requested_p);
+
   std::int64_t t1 = now_ns();
-  out->push_back(component_row(base, SetupComponent::kCallerAffinity, t1 - t0, st, 0));
-  note(st);
-  if (first.ok()) {                                                                   // S1
+
+  remember_setup(
+      SetupComponent::kCallerAffinity,
+      t1 - t0,
+      st);
+
+  // S1: allocation and first-touch.
+  if (first.ok()) {
     t0 = now_ns();
-    st = Matrix<float>::allocate(s.m, s.n, s.n, &buf->y);
-    if (st.ok()) zero_logical(buf->y.view());   // first-touch on the pinned caller
-    if (st.ok() && w8) st = make_w8a8_workspace(s, &buf->ws);
-    t1 = now_ns();
-    out->push_back(component_row(base, SetupComponent::kAllocFirstTouch, t1 - t0, st, 0));
-    note(st);
-  }
-  if (first.ok()) {                                                                   // S2
-    t0 = now_ns();
-    st = Status{};
-    if (w8) {
-      st = prepare_w8a8_weights(as_const(in.w.view()), &buf->pw);
-      if (st.ok()) buf->pw.w_hash = in.w_hash;
+
+    st = Matrix<float>::allocate(
+        s.m, s.n, s.n, &buf->y);
+
+    if (st.ok()) {
+      zero_logical(buf->y.view());
     }
+
+    if (st.ok() && w8) {
+      st = make_w8a8_workspace(s, &buf->ws);
+    }
+
     t1 = now_ns();
-    SampleRecord r = component_row(base, SetupComponent::kWeightPrep, w8 ? t1 - t0 : 0, st, 0);
-    if (!w8) r.error_site = "not_applicable";   // 04 §2.5: FP32 records 0, marked not_applicable
+
+    remember_setup(
+        SetupComponent::kAllocFirstTouch,
+        t1 - t0,
+        st);
+  }
+
+  // S2: weight preparation.
+  if (first.ok()) {
+    t0 = now_ns();
+
+    st = Status{};
+
+    if (w8) {
+      st = prepare_w8a8_weights(
+          as_const(in.w.view()),
+          &buf->pw);
+
+      if (st.ok()) {
+        buf->pw.w_hash = in.w_hash;
+				have_prepared_weights = true;
+      }
+    }
+
+    t1 = now_ns();
+
+    remember_setup(
+        SetupComponent::kWeightPrep,
+        w8 ? t1 - t0 : 0,
+        st);
+  }
+
+  // S3: partition plan.
+  if (first.ok()) {
+    t0 = now_ns();
+
+    st = make_plan(
+        s,
+        row.partition,
+        row.requested_p,
+        &plan);
+
+    if (st.ok()) {
+      st = validate_plan(plan);
+    }
+
+    t1 = now_ns();
+
+    remember_setup(
+        SetupComponent::kPlan,
+        t1 - t0,
+        st);
+  }
+
+  // S4: executor creation and start.
+  if (first.ok()) {
+    t0 = now_ns();
+
+    st = make_executor(
+        ExecutorConfig{
+            row.executor,
+            row.requested_p,
+            AffinityPolicy::kPinAndVerify
+        },
+        &executor);
+
+    if (st.ok()) {
+      st = executor->start(placement);
+    }
+
+    t1 = now_ns();
+
+    remember_setup(
+        SetupComponent::kExecutorStart,
+        t1 - t0,
+        st);
+  }
+
+  // The final component's end timestamp is the setup endpoint.
+  // No SampleRecord construction or vector insertion is timed.
+  const std::int64_t setup_elapsed =
+      first.ok() ? t1 - setup_t0 : -1;
+    // W7: snapshot placement after the setup timer.
+  if (evidence != nullptr) {
+    evidence->acquire_status =
+        observations[0].status;
+
+    if (placement.acquired()) {
+      evidence->original_allowed =
+          placement.original_allowed();
+
+      evidence->caller_observed_cpu =
+          placement.caller_observed_cpu();
+    }
+
+    for (std::size_t i = 0;
+         i < observed_count;
+         ++i) {
+      const SetupObservation& obs =
+          observations[i];
+
+      if (obs.component ==
+          SetupComponent::kExecutorStart) {
+        evidence->start_status = obs.status;
+
+        if (obs.status.ok() && executor) {
+          evidence->start_report =
+              executor->worker_affinity_report();
+        }
+      }
+    }
+  }
+	// W5: hash prepared INT8 weights once, outside all timers.
+	if (have_prepared_weights) {
+			const ConstI8View wqv = as_const(buf->pw.wq.view());
+
+			base.wq_hash = hex64(fnv1a64_logical(
+							wqv.data,
+							sizeof(std::int8_t),
+							wqv.rows,
+							wqv.cols,
+							wqv.ld));
+	}
+
+  // ---- materialize setup records (untimed) ----
+  for (std::size_t i = 0; i < observed_count; ++i) {
+    const SetupObservation& obs = observations[i];
+
+    SampleRecord r = component_row(
+        base,
+        obs.component,
+        obs.elapsed,
+        obs.status,
+        0);
+
+    if (!w8 &&
+        obs.component == SetupComponent::kWeightPrep) {
+      r.error_site = "not_applicable";
+    }
+
     out->push_back(r);
-    note(st);
   }
-  if (first.ok()) {                                                                   // S3
-    t0 = now_ns();
-    st = make_plan(s, row.partition, row.requested_p, &plan);
-    if (st.ok()) st = validate_plan(plan);
-    t1 = now_ns();
-    out->push_back(component_row(base, SetupComponent::kPlan, t1 - t0, st, 0));
-    note(st);
-  }
-  if (first.ok()) {                                                                   // S4
-    t0 = now_ns();
-    st = make_executor(ExecutorConfig{row.executor, row.requested_p, AffinityPolicy::kPinAndVerify},
-                       &executor);
-    if (st.ok()) st = executor->start(placement);
-    t1 = now_ns();
-    out->push_back(component_row(base, SetupComponent::kExecutorStart, t1 - t0, st, 0));
-    note(st);
-  }
+
   {
     SampleRecord r = base;
+
     r.sample_kind = SampleKind::kSetupTotal;
-    r.elapsed_ns = first.ok() ? now_ns() - setup_t0 : -1;
+    r.elapsed_ns = setup_elapsed;
     r.status = status_for(first);
+
     set_error(&r, first);
+
     out->push_back(r);
   }
 
@@ -248,36 +414,144 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
     const char* wait_policy = executor->wait_policy();
     const char* sync_impl = executor->sync_impl_id();
 
-    // One call of the configured scope; only the timed region is inside t0..t1.
-    auto call = [&](OperatorCallInfo* info, std::int64_t* elapsed) -> Status {
-      Status cs;
-      if (op_scope) {
+    // One call of the configured scope.
+    auto call = [&](OperatorCallInfo* info,
+                    std::int64_t* elapsed) -> Status {
+    Status cs;
+
+    if (op_scope) {
+        CPULP_TRACE("timer_start");
         const std::int64_t a = now_ns();
-        cs = w8 ? linear_w8a8(xv, buf->pw, buf->y.view(), buf->ws, plan, *executor, info)
-                : linear_fp32(xv, wv, buf->y.view(), plan, *executor, info);
+
+        cs = w8 ? linear_w8a8(
+                    xv,
+                    buf->pw,
+                    buf->y.view(),
+                    buf->ws,
+                    plan,
+                    *executor,
+                    info)
+                : linear_fp32(
+                    xv,
+                    wv,
+                    buf->y.view(),
+                    plan,
+                    *executor,
+                    info);
+
         *elapsed = now_ns() - a;
+        CPULP_TRACE("timer_end");
+
         return cs;
+    }
+
+    // Compute preparation is outside the timer (D-39).
+    cs = w8 ? prepare_compute_w8a8(
+                    xv,
+                    buf->pw,
+                    buf->ws,
+                    &info->scale_x)
+            : prepare_compute_fp32(buf->y.view());
+
+    if (!cs.ok()) return cs;
+
+    CPULP_TRACE("timer_start");
+    const std::int64_t a = now_ns();
+
+    cs = executor->run(job, &info->exec);
+
+    *elapsed = now_ns() - a;
+    CPULP_TRACE("timer_end");
+
+    return cs;
+    };
+
+		    // W7: snapshot the report immediately after each call.
+    auto call_with_placement = [&](
+        SampleKind kind,
+        std::int64_t index,
+        OperatorCallInfo* info,
+        std::int64_t* elapsed) -> Status {
+
+      const Status cs = call(info, elapsed);
+
+      if (evidence != nullptr &&
+          row.executor == ExecutorKind::kSpawn) {
+        SpawnCallPlacement snapshot{};
+
+        snapshot.sample_kind = kind;
+        snapshot.sample_index = index;
+        snapshot.active_p = plan.active_p;
+        snapshot.status = cs;
+
+        if (cs.ok()) {
+          snapshot.report =
+              executor->worker_affinity_report();
+        }
+
+        evidence->spawn_calls.push_back(snapshot);
       }
-      cs = w8 ? prepare_compute_w8a8(xv, buf->pw, buf->ws, &info->scale_x)   // untimed (D-39)
-              : prepare_compute_fp32(buf->y.view());
-      if (!cs.ok()) return cs;
-      const std::int64_t a = now_ns();
-      cs = executor->run(job, &info->exec);
-      *elapsed = now_ns() - a;
+
       return cs;
     };
-    auto validate = [&](const OperatorCallInfo& info, std::uint64_t* checksum) -> Status {
-      if (!w8) {
-        *checksum = checksum_f32(as_const(buf->y.view()));
-        return check_fp32_output(as_const(buf->y.view()), in.ref);
-      }
-      if (op_scope) {
-        *checksum = checksum_f32(as_const(buf->y.view()));
-        return check_w8a8_operator(as_const(buf->y.view()), info.scale_x, in.ref);
-      }
-      *checksum = checksum_i32(as_const(buf->ws.acc.view()));
-      return check_w8a8_compute(as_const(buf->ws.acc.view()), in.ref);
-    };
+
+    auto validate = [&](const OperatorCallInfo& info,
+                    std::uint64_t* checksum) -> Status {
+			Status cs;
+
+			// FP32: finite checks and tolerance before checksum.
+			if (!w8) {
+					const ConstF32View yv = as_const(buf->y.view());
+
+					cs = check_fp32_output(yv, in.ref);
+					if (!cs.ok()) return cs;
+
+					*checksum = checksum_f32(yv);
+					return Status{};
+			}
+
+			// W8A8: validate the output of the configured scope.
+			if (op_scope) {
+					cs = check_w8a8_operator(
+							as_const(buf->y.view()),
+							info.scale_x,
+							in.ref);
+
+					if (!cs.ok()) return cs;
+
+					cs = check_quantized_input(
+							as_const(buf->ws.xq.view()),
+							info.scale_x,
+							in.ref);
+
+					if (!cs.ok()) return cs;
+			} else {
+					cs = check_w8a8_compute(
+							as_const(buf->ws.acc.view()),
+							in.ref);
+
+					if (!cs.ok()) return cs;
+			}
+
+			// Prepared weights must match the independent reference.
+			cs = check_prepared_weights(
+					as_const(buf->pw.wq.view()),
+					buf->pw.scale_w,
+					in.ref);
+
+			if (!cs.ok()) return cs;
+
+			// Compute the checksum only after validation succeeds.
+			if (op_scope) {
+					*checksum = checksum_f32(
+							as_const(buf->y.view()));
+			} else {
+					*checksum = checksum_i32(
+							as_const(buf->ws.acc.view()));
+			}
+
+			return Status{};
+		};
     auto record = [&](SampleKind kind, std::int64_t index, const OperatorCallInfo& info,
                       std::int64_t elapsed, const Status& cs) {
       SampleRecord r = base;
@@ -297,8 +571,7 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
     {  // validation_pre (untimed)
       OperatorCallInfo info;
       std::int64_t elapsed = 0;
-      Status cs = call(&info, &elapsed);
-      if (cs.ok() && w8) cs = check_prepared_weights(as_const(buf->pw.wq.view()), buf->pw.scale_w, in.ref);
+      Status cs = call_with_placement(SampleKind::kValidationPre, 0, &info, &elapsed);
       std::uint64_t checksum = 0;
       if (cs.ok()) cs = validate(info, &checksum);
       checksum_pre = checksum;
@@ -315,32 +588,59 @@ Status run_config(const ConfigRow& row, const SessionContext& session, const Blo
       for (int i = 0; i < count && first.ok(); ++i) {
         OperatorCallInfo info;
         std::int64_t elapsed = 0;
-        const Status cs = call(&info, &elapsed);
+        const Status cs = call_with_placement(kind, i, &info, &elapsed);
         out->push_back(record(kind, i, info, elapsed, cs));
         note(cs);
       }
     }
     if (first.ok()) {  // validation_post (untimed)
-      OperatorCallInfo info;
-      std::int64_t elapsed = 0;
-      Status cs = call(&info, &elapsed);
-      std::uint64_t checksum = 0;
-      if (cs.ok()) cs = validate(info, &checksum);
-      if (cs.ok() && checksum != checksum_pre)
-        cs = Status{ErrorCode::kValidationFailed, 0, "validation.checksum_pre_post"};
-      SampleRecord r = record(SampleKind::kValidationPost, 0, info, elapsed, cs);
-      r.elapsed_ns = -1;
-      r.checksum = hex64(checksum);
-      r.correctness = cs.ok() ? Correctness::kPass : Correctness::kFail;
-      out->push_back(r);
-      note(cs);
-    }
+			OperatorCallInfo info;
+			std::int64_t elapsed = 0;
+
+			Status cs = call_with_placement(SampleKind::kValidationPost, 0, &info, &elapsed);
+
+			std::uint64_t checksum = 0;
+
+			if (cs.ok()) cs = validate(info, &checksum);
+
+			const bool validated = cs.ok();
+
+			if (validated && checksum != checksum_pre) {
+				cs = Status{
+						ErrorCode::kValidationFailed,
+						0,
+						"validation.checksum_pre_post"
+				};
+			}
+
+			SampleRecord r = record(
+					SampleKind::kValidationPost,
+					0,
+					info,
+					elapsed,
+					cs);
+
+			r.elapsed_ns = -1;
+			r.checksum = validated ? hex64(checksum) : "";
+			r.correctness = cs.ok()
+													? Correctness::kPass
+													: Correctness::kFail;
+
+			out->push_back(r);
+			note(cs);
+		}
   }
 
   // ---- teardown_v1: T1 stop -> T2 release resources -> T3 placement.release (04 §2.3) ----
+  const bool was_acquired = placement.acquired();
+
   t0 = now_ns();
   const Status td = cleanup.finish();
   t1 = now_ns();
+
+  if (evidence != nullptr && was_acquired) {
+    evidence->release_status = td;
+  }
   {
     SampleRecord r = base;
     r.sample_kind = SampleKind::kTeardown;
