@@ -1428,6 +1428,208 @@ def runner_w101(c):
         "raw_v1 validation passed: %s" % out[-200:]
     )
 
+@case("SUPPORT-WATCHDOG-01")
+def watchdog01(c):
+    """Timeout must fail closed, preserve its structured
+    record, and report no sanitizer errors.
+    """
+    art = c.tmp("watchdog")
+
+    results_dir = os.path.join(art, "case-results")
+    os.makedirs(results_dir)
+
+    exe = os.path.join(
+        c.build_dir,
+        "bin",
+        "tests",
+        "support_selftest"
+    )
+
+    bi = build_info(c)
+    variant = bi["preset"]
+
+    c.check(
+        os.path.isfile(exe),
+        "support_selftest executable exists"
+    )
+
+    if not os.path.isfile(exe):
+        return
+
+    # Isolate fixture evidence from real E0 case records.
+    env = os.environ.copy()
+
+    env["CPULP_TEST_TIMEOUT_S"] = "1"
+    env["CPULP_E0_RESULTS_DIR"] = results_dir
+    env["CPULP_E0_VARIANT"] = variant
+
+    env["CPULP_BUILD_INFO"] = os.path.join(
+        c.build_dir, "build_info.json"
+    )
+
+    # Make a TSan finding distinguishable from the
+    # expected watchdog exit code (1).
+    if variant == "dev-tsan":
+        tsan = env.get("TSAN_OPTIONS", "")
+
+        env["TSAN_OPTIONS"] = (
+            (tsan + ":" if tsan else "")
+            + "halt_on_error=1:exitcode=66"
+        )
+
+    # Positive control: the watchdog must not break a
+    # test that completes normally.
+    normal = subprocess.run(
+        [
+            exe,
+            "--case", "FIXTURE-PASS",
+            "--variant", variant
+        ],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        universal_newlines=True,
+        timeout=30
+    )
+
+    c.check(
+        normal.returncode == 0
+        and "[PASS]" in normal.stdout,
+        "normal fixture completes without timeout: %s"
+        % normal.stdout[-500:]
+    )
+
+    # Negative fixture: continuously increments the
+    # test counter until the watchdog terminates it.
+    fixture_id = "E0-FIXTURE-WATCHDOG"
+
+    result = subprocess.run(
+        [
+            exe,
+            "--case", fixture_id,
+            "--variant", variant
+        ],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        universal_newlines=True,
+        timeout=30
+    )
+
+    c.check(
+        result.returncode == 1,
+        "timeout exits 1, got %d: %s"
+        % (result.returncode, result.stdout[-1000:])
+    )
+
+    c.check(
+        "[FAIL] E0-FIXTURE-WATCHDOG: watchdog timeout"
+        in result.stdout,
+        "watchdog emits the timeout failure message"
+    )
+
+    sanitizer_markers = (
+        "ThreadSanitizer",
+        "AddressSanitizer",
+        "UndefinedBehaviorSanitizer",
+        "runtime error:"
+    )
+
+    c.check(
+        not any(
+            marker in result.stdout
+            for marker in sanitizer_markers
+        ),
+        "timeout path has no sanitizer diagnostics: %s"
+        % result.stdout[-1000:]
+    )
+
+    record_path = os.path.join(
+        results_dir,
+        "%s.%s.json" % (fixture_id, variant)
+    )
+
+    c.check(
+        os.path.isfile(record_path),
+        "watchdog writes a structured case record"
+    )
+
+    if not os.path.isfile(record_path):
+        return
+
+    with open(record_path) as f:
+        record = json.load(f)
+
+    c.check(
+        record.get("schema_version")
+        == "e0_case_result_v1",
+        "case result schema is preserved"
+    )
+
+    c.check(
+        record.get("id") == fixture_id
+        and record.get("variant") == variant,
+        "fixture identity is preserved"
+    )
+
+    c.check(
+        record.get("result") == "FAIL",
+        "timeout record is FAIL, not PASS or NOT_RUN"
+    )
+
+    c.check(
+        record.get("reason")
+        == "watchdog timeout (deadlock or hang)",
+        "timeout replaces the provisional failure reason"
+    )
+
+    checks = record.get("checks_executed")
+
+    c.check(
+        type(checks) is int and checks > 0,
+        "timeout record contains a positive check count"
+    )
+
+    c.check(
+        record.get("build_variant_id")
+        == bi["build_variant_id"]
+        and record.get("source_rev")
+        == bi["source_rev"]
+        and record.get("source_tree_sha256")
+        == bi["source_tree_sha256"],
+        "timeout record preserves build/source identity"
+    )
+
+    c.check(
+        record.get("executable")
+        == "tests/support_selftest",
+        "timeout record identifies the test executable"
+    )
+
+    c.check(
+        record.get("binary_sha256")
+        == sha256_file(exe)
+        == bi["binaries"]["tests/support_selftest"],
+        "timeout record preserves the executable SHA-256"
+    )
+
+    c.check(
+        bool(record.get("started_utc"))
+        and bool(record.get("finished_utc")),
+        "timeout record includes both timestamps"
+    )
+
+    c.check(
+        os.listdir(results_dir)
+        == [os.path.basename(record_path)],
+        "isolated fixture leaves only one final case record"
+    )
+
+    print(
+        "Watchdog timeout fixture: checks_executed=%s"
+        % checks
+    )
+
 if __name__ == "__main__":
     pc.SELF_REL = "tests/support/infra_cases.py"
     sys.exit(pc.main())
