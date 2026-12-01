@@ -120,6 +120,18 @@ foreach(id SUPPORT-HARNESS-01 SUPPORT-GUARDED-01 SUPPORT-RNG-01 SUPPORT-PROBE-01
                                         ENVIRONMENT "${_cpulp_test_env}")
 endforeach()
 
+# Runner W3 validation regression tests (not formal E0 evidence).
+foreach(id SUPPORT-RUNNER-W3-01 SUPPORT-RUNNER-W3-02 SUPPORT-RUNNER-W3-03 SUPPORT-RUNNER-W7-01)
+  add_test(NAME ${id}
+    COMMAND ${_cpulp_launcher} $<TARGET_FILE:runner_validation_test>
+            --case ${id} --variant ${CPULP_PRESET_NAME})
+  set_tests_properties(${id} PROPERTIES
+    LABELS "support"
+    SKIP_RETURN_CODE 77
+    TIMEOUT 120
+    ENVIRONMENT "${_cpulp_test_env}")
+endforeach()
+
 # Full main-matrix release acceptance has real large shapes.
 # Keep a bounded watchdog without changing other E0 cases.
 set_tests_properties(E0-I-REL-01 PROPERTIES
