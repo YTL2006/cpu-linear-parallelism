@@ -27,8 +27,10 @@ Status build_w8a8_reference(const ConstF32View& x, const ConstF32View& w, Refere
 
 // FP32 any scope: gamma_{2K} bound + finite (fixed tolerance only when K <= 64, D-09).
 Status check_fp32_output(const ConstF32View& y, const ReferenceCache& ref);
-// W8A8 operator scope: y and scale_x bitwise equal to the reference pipeline (03 §3.6).
+// W8A8 operator scope: finite y and reference, then bitwise comparison.
 Status check_w8a8_operator(const ConstF32View& y, float scale_x, const ReferenceCache& ref);
+// W8A8 activation: scale_x bitwise equal and xq exactly equal to the reference.
+Status check_quantized_input(const ConstI8View& xq, float scale_x, const ReferenceCache& ref);
 // W8A8 compute scope: acc exactly equal to the INT64 reference.
 Status check_w8a8_compute(const ConstI32View& acc, const ReferenceCache& ref);
 // Prepared weights bitwise equal to the reference quantizer on W.

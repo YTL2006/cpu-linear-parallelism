@@ -2,9 +2,6 @@
 // Primary implementer: A (WP-C2b Spawn/Join); reviewer: C. Moved from executor_test.cpp and
 // runtime_stress_test.cpp; IDs, selectors, labels (integration / stress) and required variants
 // are unchanged in tests/e0_registry.tsv. Shared cross-executor cases stay with C.
-// WP-0 SHELL: every case reports NOT_RUN until its owner writes it. Replace the
-// CPULP_TEST_NOT_WRITTEN line with real checks; a case with 0 executed checks is FAIL,
-// never PASS (07 §5.1). Case IDs must stay in sync with tests/e0_registry.tsv.
 #include "test_harness.hpp"
 #include "cpulp/executor.hpp"
 #include "probe_job.hpp"
@@ -15,9 +12,9 @@
 #include "fp32_tolerance.hpp"
 #include "int64_gemm.hpp"
 #include "bench/cleanup_guard.hpp"
-
 #include <cstdint>
 #include <vector>
+#include "runner_placement_fixture.hpp"
 
 #include <memory>
 #include <array>
@@ -34,7 +31,6 @@
 #endif
 
 
-CPULP_CASE("E0-I-AFF-02") { CPULP_TEST_NOT_WRITTEN("WP-C2b (implementer A)"); }
 
 CPULP_CASE("E0-S-FAULT-03") {
 #if !defined(CPULP_FAULT_INJECTION)
@@ -1269,6 +1265,16 @@ CPULP_CASE("SELF-A-SPAWN-AFF-PUBLIC") {
 
 CPULP_CASE("SELF-A-SPAWN-REPEAT-PUBLIC") {
     run_spawn_probe_regression(8, 1000);
+}
+
+CPULP_CASE("E0-I-AFF-02") {
+    // Actual region execution and per-run worker
+    // affinity readback across different active_p.
+    run_spawn_probe_regression(4, 36);
+
+    // Runner captures each Spawn report and writes
+    // the placement evidence to JSONL.
+    cpulp::test::verify_runner_placement();
 }
 
 namespace {

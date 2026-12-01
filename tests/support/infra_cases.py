@@ -730,6 +730,18 @@ def runner_w101(c):
         with open(path, newline="") as f:
             return list(csv.DictReader(f))
 
+    def read_placement(session):
+        path = os.path.join(
+            art, session, "placement",
+            session + ".jsonl"
+        )
+
+        with open(path) as f:
+            return [
+                json.loads(line)
+                for line in f
+            ]
+
     # Injection must be rejected outside E0 mode.
     rc, out = bench(
         c, *args("reject-pilot", mode="pilot"),
@@ -778,6 +790,72 @@ def runner_w101(c):
         return
 
     baseline = read_raw("baseline")
+
+    if rc == 1:
+        placement = read_placement("baseline")
+
+        c.check(
+            len(placement) == 2,
+            "both attempted configurations have placement records"
+        )
+
+        c.check(
+            [p["config_id"] for p in placement]
+            == ["w1-first", "w1-second"],
+            "placement records preserve execution order"
+        )
+
+        allowed = sorted(os.sched_getaffinity(0))
+
+        for p in placement:
+            caller = p["caller"]
+
+            c.check(
+                p["schema_version"] == "placement_v1",
+                "placement schema version"
+            )
+
+            c.check(
+                p["session_id"] == "baseline",
+                "placement session identity"
+            )
+
+            c.check(
+                caller["original_allowed"] == allowed,
+                "caller original affinity mask recorded"
+            )
+
+            c.check(
+                caller["requested_cpu"]
+                == caller["observed_cpu"]
+                == allowed[0],
+                "caller affinity readback matches CPU map"
+            )
+
+            c.check(
+                caller["acquire_status"]["error_code"] == "ok",
+                "successful acquire recorded"
+            )
+
+            c.check(
+                caller["release_status"]["error_code"] == "ok",
+                "successful restore recorded"
+            )
+
+            c.check(
+                p["executor_start_status"] is None,
+                "planner failure prevents executor start"
+            )
+
+            c.check(
+                p["start_report"] is None,
+                "no fabricated worker report"
+            )
+
+            c.check(
+                p["spawn_calls"] == [],
+                "no fabricated Spawn calls"
+            )
 
     first_baseline = [
         r for r in baseline
@@ -857,6 +935,42 @@ def runner_w101(c):
         return
 
     rows = read_raw("injected")
+    placement = read_placement("injected")
+
+    c.check(
+        len(placement) == 1,
+        "only the attempted configuration has placement evidence"
+    )
+
+    if len(placement) == 1:
+        p = placement[0]
+        caller = p["caller"]
+
+        c.check(
+            p["config_id"] == "w1-first",
+            "placement belongs to first configuration"
+        )
+
+        c.check(
+            caller["acquire_status"]["error_code"] == "ok",
+            "caller acquisition succeeded"
+        )
+
+        c.check(
+            caller["release_status"]["error_code"]
+            == "affinity_restore_failed",
+            "placement records actual restore failure"
+        )
+
+        c.check(
+            p["executor_start_status"] is None,
+            "executor was not started"
+        )
+
+        c.check(
+            p["spawn_calls"] == [],
+            "no Spawn calls were executed"
+        )
 
     first = [
         r for r in rows

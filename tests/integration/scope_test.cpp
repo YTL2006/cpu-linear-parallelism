@@ -3,6 +3,7 @@
 #include "test_harness.hpp"
 #include "bench/inputs.hpp"
 #include "bench/sequence.hpp"
+#include "bench/scopes.hpp"
 #include "cpulp/affinity.hpp"
 #include "cpulp/linear_operator.hpp"
 #include "scope_trace.hpp"
@@ -11,6 +12,9 @@
 #include <sched.h>
 #include <string>
 #include <vector>
+#include <algorithm>
+
+
 
 #if defined(CPULP_FAULT_INJECTION)
 #include "runtime/fault_injection.hpp"
@@ -36,6 +40,360 @@ long find_event_from(const std::vector<std::string>& events, const std::string& 
     }
   }
   return -1;
+}
+
+void verify_runner_trace(cpulp::bench::DType dtype,
+                         cpulp::bench::Scope scope,
+                         cpulp::ExecutorKind kind) {
+  using namespace cpulp;
+  using namespace cpulp::bench;
+
+  if (!cpulp::test::ScopeTraceRecorder::enabled()) {
+    CPULP_TEST_NOT_WRITTEN("requires trace preset");
+  }
+
+  const bool w8 = dtype == DType::kW8A8;
+  const bool op = scope == Scope::kOperatorPreallocatedV1;
+  const bool pool = kind == ExecutorKind::kPool;
+
+  const std::size_t p = pool ? 2 : 1;
+
+  // ---- CPU placement ----
+  CpuSet original{};
+
+  Status st = get_current_thread_affinity(&original);
+
+  CPULP_CHECK_OK(st);
+  if (!st.ok()) return;
+
+  const std::vector<int> allowed =
+      collect_allowed_cpus(original);
+
+  if (allowed.size() < p) {
+    CPULP_TEST_NOT_WRITTEN(
+        "insufficient allowed CPUs for trace fixture");
+  }
+
+  SessionContext session{};
+
+  session.mode = Mode::kE0;
+  session.cpu_map.size = p;
+  session.cpu_map_id = "scope-fixture";
+
+  for (std::size_t i = 0; i < p; ++i) {
+    session.cpu_map.cpu[i] = allowed[i];
+  }
+
+  // ---- Runner configuration ----
+  ConfigRow row{};
+
+  row.config_id = "runner-scope-fixture";
+  row.experiments = "E3";
+  row.family = "q";
+  row.shape = Shape{1, 2, 2};
+  row.dtype = dtype;
+  row.executor = kind;
+  row.partition = pool
+                      ? PartitionKind::kN
+                      : PartitionKind::kNone;
+
+  row.requested_p = p;
+  row.scope = scope;
+
+  row.warmups = 1;
+  row.timed = 1;
+
+  // Four calls:
+  // validation_pre, warmup, timed, validation_post.
+  constexpr std::size_t expected_calls = 4;
+
+  // ---- Hand-computed reference fixture ----
+  BlockInputs inputs{};
+
+  inputs.family = row.family;
+  inputs.shape = row.shape;
+
+  st = Matrix<float>::allocate(
+      1, 2, 2, &inputs.x);
+
+  CPULP_REQUIRE_IMPLEMENTED(st);
+  CPULP_CHECK_OK(st);
+  if (!st.ok()) return;
+
+  st = Matrix<float>::allocate(
+      2, 2, 2, &inputs.w);
+
+  CPULP_CHECK_OK(st);
+  if (!st.ok()) return;
+
+  inputs.x.view().data[0] = 127.0f;
+  inputs.x.view().data[1] = 1.0f;
+
+  inputs.w.view().data[0] = 127.0f;
+  inputs.w.view().data[1] = 0.0f;
+  inputs.w.view().data[2] = 0.0f;
+  inputs.w.view().data[3] = 1.0f;
+
+  inputs.x_hash = fnv1a64_logical(
+      inputs.x.view().data,
+      sizeof(float),
+      1, 2, 2);
+
+  inputs.w_hash = fnv1a64_logical(
+      inputs.w.view().data,
+      sizeof(float),
+      2, 2, 2);
+
+  inputs.ready = true;
+
+  ReferenceCache& ref = inputs.ref;
+
+  ref.m = 1;
+  ref.k = 2;
+  ref.n = 2;
+
+  ref.fp32_ready = true;
+  ref.r = {16129.0, 1.0};
+  ref.a = {16129.0, 1.0};
+
+  ref.w8a8_ready = true;
+  ref.scale_x = 1.0f;
+  ref.scale_w = 1.0f;
+  ref.xq = {127, 1};
+  ref.wq = {127, 0, 0, 1};
+  ref.acc = {16129, 1};
+  ref.y = {16129.0f, 1.0f};
+
+  // ---- Run the real Runner ----
+  cpulp::test::ScopeTraceRecorder recorder;
+
+  recorder.reset();
+
+  std::vector<SampleRecord> records;
+
+  st = run_config(
+      row, session, inputs, 0, &records);
+
+  CPULP_REQUIRE_IMPLEMENTED(st);
+  CPULP_CHECK_OK(st);
+  if (!st.ok()) return;
+
+  CPULP_CHECK(!recorder.overflowed());
+
+  // ---- Validate actual Runner records ----
+  std::vector<SampleKind> call_kinds;
+
+  for (const SampleRecord& r : records) {
+    CPULP_CHECK(r.status == RecordStatus::kValid);
+
+    const bool is_call =
+        r.sample_kind == SampleKind::kValidationPre ||
+        r.sample_kind == SampleKind::kWarmup ||
+        r.sample_kind == SampleKind::kTimed ||
+        r.sample_kind == SampleKind::kValidationPost;
+
+    if (!is_call) continue;
+
+    call_kinds.push_back(r.sample_kind);
+
+    // Direct and Pool create no threads per run.
+    CPULP_CHECK(r.threads_created == 0);
+    CPULP_CHECK(r.threads_joined == 0);
+
+    CPULP_CHECK(
+        r.active_p == static_cast<std::int64_t>(p));
+
+    if (r.sample_kind == SampleKind::kValidationPre ||
+        r.sample_kind == SampleKind::kValidationPost) {
+      CPULP_CHECK(
+          r.correctness == Correctness::kPass);
+
+      CPULP_CHECK(r.elapsed_ns == -1);
+    } else {
+      CPULP_CHECK(r.elapsed_ns >= 0);
+    }
+  }
+
+  const std::vector<SampleKind> expected_kinds = {
+      SampleKind::kValidationPre,
+      SampleKind::kWarmup,
+      SampleKind::kTimed,
+      SampleKind::kValidationPost
+  };
+
+  CPULP_CHECK(call_kinds == expected_kinds);
+
+  // ---- Expected event sequence ----
+  std::vector<std::string> preparation = {
+      "zero_begin",
+      "zero_end"
+  };
+
+  if (w8) {
+    preparation.insert(
+        preparation.end(),
+        {
+            "scan_begin",
+            "scan_end",
+            "quantize_begin",
+            "quantize_end"
+        });
+  }
+
+  std::vector<std::string> expected = {
+      "timer_start"
+  };
+
+  if (op) {
+    expected.insert(
+        expected.end(),
+        preparation.begin(),
+        preparation.end());
+  }
+
+  expected.insert(
+      expected.end(),
+      {
+          "dispatch",
+          "caller_region_begin",
+          "caller_region_end",
+          "completion"
+      });
+
+  if (op && w8) {
+    expected.push_back("dequant_begin");
+    expected.push_back("dequant_end");
+  }
+
+  expected.push_back("timer_end");
+
+  // ---- Validate all four trace windows ----
+  const std::vector<std::string> events =
+      recorder.events();
+
+  CPULP_CHECK(
+      recorder.count("timer_start") == expected_calls);
+
+  CPULP_CHECK(
+      recorder.count("timer_end") == expected_calls);
+
+  CPULP_CHECK(
+      recorder.count("dispatch") == expected_calls);
+
+  for (const std::string& event : preparation) {
+    CPULP_CHECK(
+        recorder.count(event) == expected_calls);
+  }
+
+  const std::size_t expected_dequant =
+      w8 && op ? expected_calls : 0;
+
+  CPULP_CHECK(
+      recorder.count("dequant_begin") ==
+      expected_dequant);
+
+  CPULP_CHECK(
+      recorder.count("dequant_end") ==
+      expected_dequant);
+
+  if (!w8) {
+    CPULP_CHECK(recorder.count("scan_begin") == 0);
+    CPULP_CHECK(recorder.count("scan_end") == 0);
+    CPULP_CHECK(recorder.count("quantize_begin") == 0);
+    CPULP_CHECK(recorder.count("quantize_end") == 0);
+  }
+
+  std::size_t cursor = 0;
+
+  long first_timer_start = -1;
+  long last_timer_end = -1;
+
+  for (std::size_t i = 0; i < expected_calls; ++i) {
+    const long begin = find_event_from(
+        events, "timer_start", cursor);
+
+    CPULP_CHECK(begin >= 0);
+    if (begin < 0) return;
+
+    const long end = find_event_from(
+        events,
+        "timer_end",
+        static_cast<std::size_t>(begin) + 1);
+
+    CPULP_CHECK(end > begin);
+    if (end <= begin) return;
+
+    if (i == 0) {
+      first_timer_start = begin;
+    }
+
+    last_timer_end = end;
+
+    const std::vector<std::string> actual(
+        events.begin() + begin,
+        events.begin() + end + 1);
+
+    // Exact trace order, not merely event existence.
+    CPULP_CHECK(actual == expected);
+
+    if (!op) {
+      const std::size_t b =
+          static_cast<std::size_t>(begin);
+
+      // Compute preparation must occur outside
+      // this timer window and after the previous call.
+      CPULP_CHECK(
+          b >= cursor + preparation.size());
+
+      if (b >= cursor + preparation.size()) {
+        const std::vector<std::string> before(
+            events.begin() + b - preparation.size(),
+            events.begin() + b);
+
+        CPULP_CHECK(before == preparation);
+      }
+    }
+
+    cursor = static_cast<std::size_t>(end) + 1;
+  }
+
+  // ---- Lifecycle / Pool no-lazy-create checks ----
+  const long start_end = find_event_from(
+      events, "executor_start_end", 0);
+
+  const long stop_begin = find_event_from(
+      events, "executor_stop_begin", 0);
+
+  CPULP_CHECK(start_end >= 0);
+  CPULP_CHECK(start_end < first_timer_start);
+  CPULP_CHECK(stop_begin > last_timer_end);
+
+  if (pool) {
+    CPULP_CHECK(
+        recorder.count("thread_create") == p - 1);
+
+    for (std::size_t i = 0; i < events.size(); ++i) {
+      if (events[i] == "thread_create") {
+        CPULP_CHECK(
+            static_cast<long>(i) < start_end);
+        }
+    }
+  } else {
+    CPULP_CHECK(recorder.count("thread_create") == 0);
+  }
+
+  // ---- Caller affinity restored ----
+  CpuSet restored{};
+
+  st = get_current_thread_affinity(&restored);
+
+  CPULP_CHECK_OK(st);
+
+  CPULP_CHECK(
+      st.ok() &&
+      CPU_EQUAL(&original.bits, &restored.bits));
+
+  CPULP_CHECK_OK(verify_block_inputs(inputs));
 }
 
 void verify_sequence_trace(std::size_t r_calls, const std::vector<int>& allowed,
@@ -139,9 +497,65 @@ void verify_sequence_trace(std::size_t r_calls, const std::vector<int>& allowed,
 
 }  // namespace
 
-CPULP_CASE("E0-I-SCOPE-01") { CPULP_TEST_NOT_WRITTEN("WP-0/A3 (owner A)"); }
-CPULP_CASE("E0-I-SCOPE-02") { CPULP_TEST_NOT_WRITTEN("WP-0/A3 (owner A)"); }
-CPULP_CASE("E0-I-SCOPE-03") { CPULP_TEST_NOT_WRITTEN("WP-0/A3 (owner A)"); }
+CPULP_CASE("E0-I-SCOPE-01") {
+  using namespace cpulp;
+  using namespace cpulp::bench;
+
+  verify_runner_trace(
+      DType::kW8A8,
+      Scope::kOperatorPreallocatedV1,
+      ExecutorKind::kDirect);
+
+  verify_runner_trace(
+      DType::kFp32,
+      Scope::kOperatorPreallocatedV1,
+      ExecutorKind::kDirect);
+}
+
+CPULP_CASE("E0-I-SCOPE-02") {
+  using namespace cpulp;
+  using namespace cpulp::bench;
+
+  verify_runner_trace(
+      DType::kW8A8,
+      Scope::kComputePrequantizedV1,
+      ExecutorKind::kDirect);
+
+  verify_runner_trace(
+      DType::kFp32,
+      Scope::kComputePrequantizedV1,
+      ExecutorKind::kDirect);
+}
+
+CPULP_CASE("E0-I-SCOPE-03") {
+  using namespace cpulp;
+  using namespace cpulp::bench;
+
+  verify_runner_trace(
+      DType::kW8A8,
+      Scope::kOperatorPreallocatedV1,
+      ExecutorKind::kPool);
+
+  verify_runner_trace(
+      DType::kW8A8,
+      Scope::kComputePrequantizedV1,
+      ExecutorKind::kPool);
+}
+
+CPULP_CASE("SELF-A-W6-W8") {
+  using namespace cpulp;
+  using namespace cpulp::bench;
+
+  verify_runner_trace(
+      DType::kW8A8,
+      Scope::kOperatorPreallocatedV1,
+      ExecutorKind::kDirect);
+
+  verify_runner_trace(
+      DType::kW8A8,
+      Scope::kComputePrequantizedV1,
+      ExecutorKind::kDirect);
+}
 
 CPULP_CASE("E0-I-SCOPE-04") {
   if (!cpulp::test::ScopeTraceRecorder::enabled()) {
