@@ -15,7 +15,9 @@
 #include "cpulp/executor.hpp"
 #include "probe_job.hpp"
 #if defined(CPULP_FAULT_INJECTION)
+#include "core/fault_bridge.hpp"
 #include "runtime/fault_injection.hpp"
+#include "runtime/fault_injection_internal.hpp"
 #endif
 
 namespace {
@@ -631,5 +633,26 @@ CPULP_CASE("E0-I-AFF-04") {
       CPULP_CHECK(CPU_EQUAL(&restored.bits, &orig.bits) != 0);
     }
   }
+#endif
+}
+
+CPULP_CASE("SELF-C-FAULT-BRIDGE-01") {
+#if !defined(CPULP_FAULT_INJECTION)
+  CPULP_TEST_NOT_WRITTEN("requires CPULP_FAULT_INJECTION=ON");
+#else
+  FaultPlanGuard fguard;
+  cpulp::testing::clear_fault_plan();
+  CPULP_CHECK(!cpulp::detail::aligned_alloc_fault_enabled());
+  CPULP_CHECK(!cpulp::detail::should_fail_aligned_alloc());
+
+  cpulp::testing::FaultPlan plan{};
+  plan.fail_aligned_alloc = true;
+  cpulp::testing::set_fault_plan(plan);
+  CPULP_CHECK(cpulp::detail::aligned_alloc_fault_enabled());
+  CPULP_CHECK(cpulp::detail::should_fail_aligned_alloc());
+
+  cpulp::testing::clear_fault_plan();
+  CPULP_CHECK(!cpulp::detail::aligned_alloc_fault_enabled());
+  CPULP_CHECK(!cpulp::detail::should_fail_aligned_alloc());
 #endif
 }
