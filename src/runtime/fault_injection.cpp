@@ -3,6 +3,7 @@
 
 #include <atomic>
 
+#include "core/fault_bridge.hpp"
 #include "runtime/executor_impl.hpp"
 #include "runtime/fault_injection_internal.hpp"
 
@@ -18,7 +19,6 @@ std::atomic<int> g_thread_create_attempts{0};
 std::atomic<int> g_fail_worker_pin_at{-1};
 std::atomic<int> g_worker_pin_attempts{0};
 std::atomic<bool> g_fail_caller_restore{false};
-std::atomic<bool> g_fail_aligned_alloc{false};
 std::atomic<std::size_t> g_live_worker_threads{0};
 
 }  // namespace
@@ -48,7 +48,7 @@ bool consume_caller_restore_fault() noexcept {
 }
 
 bool should_fail_aligned_alloc() noexcept {
-  return g_fail_aligned_alloc.load(std::memory_order_acquire);
+  return aligned_alloc_fault_enabled();
 }
 
 void on_worker_thread_spawn_attempt() noexcept {
@@ -69,7 +69,7 @@ void set_fault_plan(const FaultPlan& plan) noexcept {
   g_fail_thread_create_at.store(plan.fail_thread_create_at, std::memory_order_release);
   g_fail_worker_pin_at.store(plan.fail_worker_pin_at, std::memory_order_release);
   g_fail_caller_restore.store(plan.fail_caller_restore, std::memory_order_release);
-  g_fail_aligned_alloc.store(plan.fail_aligned_alloc, std::memory_order_release);
+  detail::set_aligned_alloc_fault(plan.fail_aligned_alloc);
 }
 
 void clear_fault_plan() noexcept { set_fault_plan(FaultPlan{}); }
