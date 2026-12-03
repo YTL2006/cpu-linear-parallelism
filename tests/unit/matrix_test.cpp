@@ -8,11 +8,24 @@
 #include "test_harness.hpp"
 #include "cpulp/matrix.hpp"
 #include "guarded_matrix.hpp"
+#if defined(CPULP_FAULT_INJECTION)
+#include "runtime/fault_injection.hpp"
+#endif
 
 using namespace cpulp;
 using cpulp::test::GuardedMatrix;
 
 namespace {
+
+#if defined(CPULP_FAULT_INJECTION)
+// Clears every injected fault when the scope ends (also on an early return).
+struct FaultPlanGuard {
+  FaultPlanGuard() = default;
+  FaultPlanGuard(const FaultPlanGuard&) = delete;
+  FaultPlanGuard& operator=(const FaultPlanGuard&) = delete;
+  ~FaultPlanGuard() { testing::clear_fault_plan(); }
+};
+#endif
 
 constexpr std::size_t kSizeMax = std::numeric_limits<std::size_t>::max();
 
@@ -289,8 +302,34 @@ CPULP_CASE("E0-U-MAT-10") {
   CPULP_CHECK(big.empty());
 
 #if defined(CPULP_FAULT_INJECTION)
-  // (c) needs the Core test-only fault bridge (A coordinates, C sets it, B reads it in
-  // allocate). Until it exists, dev variants report NOT_RUN — never PASS (B_SPEC §4.1).
-  CPULP_TEST_NOT_WRITTEN("MAT-10 (c) waits for the Core fault bridge");
+  // (c) simulated posix_memalign failure via FaultPlan::fail_aligned_alloc (C's set_fault_plan
+  // sets the Core bridge, allocate reads it). Only fault-injection builds (dev-*) run this;
+  // candidate runs (a)(b) only (E0_TESTS MAT-10).
+  {
+    FaultPlanGuard guard;  // the flag is sticky: always cleared, even if a check fails
+    testing::FaultPlan plan;
+    plan.fail_aligned_alloc = true;
+    testing::set_fault_plan(plan);
+
+    // Empty out: kAllocationFailed, nothing allocated, *out unchanged.
+    Matrix<float> failed;
+    CPULP_EXPECT_CODE(Matrix<float>::allocate(4, 3, 5, &failed), ErrorCode::kAllocationFailed);
+    CPULP_CHECK(failed.empty() && failed.view().data == nullptr && failed.capacity_elements() == 0);
+    Matrix<std::int8_t> failed_i8;
+    CPULP_EXPECT_CODE(Matrix<std::int8_t>::allocate(1, 1, 1, &failed_i8),
+                      ErrorCode::kAllocationFailed);
+    CPULP_CHECK(failed_i8.empty());
+
+    // The earlier argument / overflow checks still come first (order: (a), (b), then (c)).
+    CPULP_EXPECT_CODE(Matrix<float>::allocate(4, 4, 4, &m), ErrorCode::kInvalidArgument);
+    CPULP_CHECK(m.view().data == before && m.capacity_elements() == 4);
+    CPULP_EXPECT_CODE(Matrix<float>::allocate(1, 1, ld, &big), ErrorCode::kSizeOverflow);
+
+    // Clearing the plan restores normal allocation.
+    testing::clear_fault_plan();
+    Matrix<float> ok;
+    CPULP_CHECK_OK(Matrix<float>::allocate(4, 3, 5, &ok));
+    CPULP_CHECK(!ok.empty() && is_aligned_64(ok.view().data));
+  }
 #endif
 }
