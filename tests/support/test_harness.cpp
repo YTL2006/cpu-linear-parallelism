@@ -15,6 +15,7 @@
 #include <fstream>
 #include <sstream>
 #include <vector>
+#include <atomic>
 
 #include "bench/artifacts.hpp"
 #include "bench/json_util.hpp"
@@ -48,7 +49,9 @@ struct RunState {
   std::string variant;
   std::string result_path;       // "" when results are not recorded
   std::string started_utc;
-  std::size_t checks = 0;
+  // Read by the watchdog while the test thread is still running.
+  // This is a counter only; it does not publish other state.
+  std::atomic<std::size_t> checks{0};
   std::size_t failures = 0;
   std::vector<std::string> messages;
   // identity (errata C3)
@@ -60,6 +63,11 @@ struct RunState {
   std::string build_info_path;
 };
 RunState g_run;
+
+static_assert(
+  std::atomic<std::size_t>::is_always_lock_free,
+  "Watchdog check counter must be lock-free"
+);
 
 std::string env(const char* name) {
   const char* v = std::getenv(name);
@@ -91,7 +99,9 @@ void write_record(const char* result, const std::string& reason) noexcept {
     o += "  \"source_rev\": " + json_quote(g_run.source_rev) + ",\n";
     o += "  \"source_tree_sha256\": " + json_quote(g_run.source_tree_sha256) + ",\n";
     o += "  \"result\": " + json_quote(result) + ",\n";
-    o += "  \"checks_executed\": " + std::to_string(g_run.checks) + ",\n";
+    const std::size_t checks =
+    g_run.checks.load(std::memory_order_relaxed);
+    o += "  \"checks_executed\": " + std::to_string(checks) + ",\n";
     o += "  \"reason\": " + json_quote(reason) + ",\n";
     o += "  \"started_utc\": " + json_quote(g_run.started_utc) + ",\n";
     o += "  \"finished_utc\": " + json_quote(bench::utc_now_iso8601()) + "\n}\n";
@@ -180,7 +190,7 @@ CaseRegistrar::CaseRegistrar(const char* id, CaseFn fn) noexcept {
 }
 
 void check(bool ok, const char* expr, const char* file, int line) {
-  ++g_run.checks;
+  g_run.checks.fetch_add(1, std::memory_order_relaxed);
   if (!ok) {
     ++g_run.failures;
     std::ostringstream m;
@@ -215,7 +225,7 @@ void require_implemented(const Status& st, const char* expr, const char* file, i
       << (st.site != nullptr ? st.site : "") << ")";
     throw NotRunSignal{m.str()};
   }
-  ++g_run.checks;
+  g_run.checks.fetch_add(1, std::memory_order_relaxed);
 }
 
 void not_written(const char* reason) { throw NotRunSignal{std::string("test not written: ") + reason}; }
@@ -366,6 +376,9 @@ int run_main(int argc, char** argv) {
   }
   watchdog.stop();
 
+
+  const std::size_t checks = g_run.checks.load(std::memory_order_relaxed);
+
   const char* result = "PASS";
   std::string reason = join_reason();
   int code = 0;
@@ -376,14 +389,21 @@ int run_main(int argc, char** argv) {
     result = "NOT_RUN";
     reason = not_run_reason;
     code = kExitNotImplemented;
-  } else if (g_run.checks == 0) {
+  } else if (checks == 0) {
     result = "FAIL";
     reason = "0 checks executed (no silent PASS, 07 §5.1)";
     code = 1;
   }
   write_record(result, reason);
-  std::printf("[%s] %s variant=%s checks=%zu%s%s\n", result, g_run.id.c_str(), g_run.variant.c_str(),
-              g_run.checks, reason.empty() ? "" : " reason=", reason.c_str());
+  std::printf(
+    "[%s] %s variant=%s checks=%zu%s%s\n",
+    result,
+    g_run.id.c_str(),
+    g_run.variant.c_str(),
+    checks,
+    reason.empty() ? "" : " reason=",
+    reason.c_str()
+  );
   return code;
 }
 
