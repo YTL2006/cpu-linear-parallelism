@@ -336,29 +336,132 @@ def control(c, name="control"):
     return s
 
 
-# ------------------------------------------------------------------ STUB
 def stub_tree_case(c, tree, fixture_file, macro):
-    rc, out = py("check_stubs.py", "--source-root", os.path.join(FIX, tree), "--json")
+    rc, out = py(
+        "check_stubs.py",
+        "--source-root", os.path.join(FIX, tree),
+        "--json"
+    )
     res = json.loads(out) if rc == 0 else {}
-    c.check(rc == 0 and res.get("source_stub_count") == 1, "%s fixture: source_stub_count = 1" % macro)
-    key = "source_stub_status" if macro == "CPULP_STATUS_STUB" else "source_stub_plain"
-    c.check(res.get(key) == 1, "%s counted in its own category" % macro)
-    rc, out = py("check_stubs.py", "--source-root", os.path.join(FIX, "clean_tree"), "--json")
-    c.check(rc == 0 and json.loads(out)["stub_count"] == 0, "positive control: clean tree stub_count = 0")
+
+    c.check(
+        rc == 0 and res.get("source_stub_count") == 1,
+        "%s fixture: source_stub_count = 1" % macro
+    )
+
+    key = (
+        "source_stub_status"
+        if macro == "CPULP_STATUS_STUB"
+        else "source_stub_plain"
+    )
+
+    c.check(
+        res.get(key) == 1,
+        "%s counted in its own category" % macro
+    )
+
+    rc, out = py(
+        "check_stubs.py",
+        "--source-root", os.path.join(FIX, "clean_tree"),
+        "--json"
+    )
+
+    c.check(
+        rc == 0 and json.loads(out)["stub_count"] == 0,
+        "positive control: clean tree stub_count = 0"
+    )
+
     control(c)
-    s = Synth(c.tmp("stub"), os.path.join(FIX, tree, "src", fixture_file))
+
+    s = Synth(
+        c.tmp("stub"),
+        os.path.join(FIX, tree, "src", fixture_file)
+    )
+
     r = s.gate()
-    c.check(r["gate"] == "FAIL" and has(r, "candidate stub_count = 1"), "e0_gate FAIL for a candidate with one %s" % macro)
-    ok = Synth(c.tmp("pf-ok"), clean_source()).preflight()
-    c.check(ok == [], "positive control: formal preflight accepts the clean synthetic candidate (%s)" % ok[:3])
+
+    c.check(
+        r["gate"] == "FAIL"
+        and has(r, "candidate stub_count = 1"),
+        "e0_gate FAIL for a candidate with one %s" % macro
+    )
+
+    clean = Synth(c.tmp("pf-ok"), clean_source())
+    ok = clean.preflight()
+
+    c.check(
+        ok == [],
+        "positive control: formal preflight accepts "
+        "the clean synthetic candidate (%s)" % ok[:3]
+    )
+
     fails = s.preflight()
-    c.check(any("stub_count" in f for f in fails), "run_campaign formal preflight rejects the stub candidate")
-    # The real CLI also refuses formal on this skeleton build (its stubs are counted).
-    art = os.environ.get("CPULP_ARTIFACTS_ROOT") or c.tmp("art")
-    rc, out = py("run_campaign.py", "--mode", "formal", "--artifacts-root", art, "--campaign-id", "stub-guard",
-                 "--build-dir", c.build_dir, "--blocks", "q-m8")
-    c.check(rc == 2 and "REJECT formal" in out and "stub_count" in out,
-            "run_campaign.py --mode formal refuses to start (exit 2, stub_count reason)")
+
+    c.check(
+        any(
+            "re-scanned stub_count = 1" in f
+            for f in fails
+        ),
+        "formal preflight independently detects "
+        "the candidate stub"
+    )
+
+    # Exercise the actual campaign CLI using an isolated
+    # fixture build. Do not depend on production stubs.
+    art = c.tmp("cli-art")
+
+    stub_build = s.builds["release-portable"][0]
+    clean_build = clean.builds["release-portable"][0]
+
+    rc, out = py(
+        "run_campaign.py",
+        "--mode", "formal",
+        "--artifacts-root", art,
+        "--campaign-id", "stub-guard",
+        "--build-dir", stub_build,
+        "--blocks", "q-m8"
+    )
+
+    c.check(
+        rc == 2
+        and "REJECT formal:" in out
+        and "re-scanned stub_count = 1 (source 1, binary 0)" in out,
+        "actual formal CLI rejects the isolated stub candidate"
+    )
+
+    c.check(
+        not os.path.exists(
+            os.path.join(art, "campaigns", "stub-guard")
+        ),
+        "stub rejection creates no formal campaign directory"
+    )
+
+    # Clean fixture control: incomplete real-world formal
+    # evidence must still prevent execution, but not because
+    # a stub was detected.
+    rc, out = py(
+        "run_campaign.py",
+        "--mode", "formal",
+        "--artifacts-root", art,
+        "--campaign-id", "clean-guard",
+        "--build-dir", clean_build,
+        "--blocks", "q-m8"
+    )
+
+    c.check(
+        rc == 2
+        and "REJECT formal:" in out
+        and "stub_count" not in out,
+        "clean CLI fixture rejected for missing formal "
+        "evidence, not for stubs"
+    )
+
+    c.check(
+        not os.path.exists(
+            os.path.join(art, "campaigns", "clean-guard")
+        ),
+        "incomplete clean fixture creates no formal artifacts"
+    )
 
 
 @case("E0-U-STUB-01")

@@ -6,6 +6,8 @@
 
 #include <cmath>
 #include <string>
+#include <chrono>
+#include <thread>
 
 #include "deterministic_rng.hpp"
 #include "guarded_matrix.hpp"
@@ -49,6 +51,19 @@ CPULP_CASE("FIXTURE-CHECK-THEN-NOT-RUN") {
   CPULP_TEST_NOT_WRITTEN("fixture");
 }
 CPULP_CASE("FIXTURE-PASS") { CPULP_CHECK(true); }
+
+// Timeout fixture only. Never registered as a formal E0 case.
+// Invoked with an isolated CPULP_E0_RESULTS_DIR by
+// SUPPORT-WATCHDOG-01.
+CPULP_CASE("E0-FIXTURE-WATCHDOG") {
+    while(true) {
+        CPULP_CHECK(true);
+
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(1)
+        );
+    }
+}
 
 // ---- self-tests ----
 CPULP_CASE("SUPPORT-HARNESS-01") {

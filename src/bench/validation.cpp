@@ -3,7 +3,9 @@
 // reaches an oracle returns NOT_IMPLEMENTED. UNVERIFIED: never executed beyond the first stub.
 #include "bench/validation.hpp"
 
+#include <cmath>
 #include <cstring>
+#include <limits>
 
 #include "bench/inputs.hpp"
 #include "fp32_tolerance.hpp"
@@ -13,7 +15,40 @@
 
 namespace cpulp::bench {
 namespace {
-constexpr Status fail(const char* site) { return Status{ErrorCode::kValidationFailed, 0, site}; }
+
+constexpr Status fail(const char* site) {
+  return Status{ErrorCode::kValidationFailed, 0, site};
+}
+
+constexpr Status nonfinite(const char* site) {
+  return Status{ErrorCode::kNonFiniteOutput, 0, site};
+}
+
+template <typename T>
+bool valid_layout(const MatrixView<const T>& v) noexcept {
+  if (v.data == nullptr) return false;
+
+  std::size_t extent = 0;
+  const Status st = required_extent(v.rows, v.cols, v.ld, &extent);
+
+  return st.ok() &&
+         extent <= std::numeric_limits<std::size_t>::max() / sizeof(T);
+}
+
+template <typename T>
+bool valid_reference_size(const std::vector<T>& data,
+                          std::size_t rows,
+                          std::size_t cols) noexcept {
+  if (rows == 0 || cols == 0) return false;
+  if (rows > data.size() / cols) return false;
+
+  return data.size() == rows * cols;
+}
+
+bool valid_scale(float scale) noexcept {
+  return std::isfinite(scale) && scale > 0.0f;
+}
+
 }  // namespace
 
 Status build_fp32_reference(const ConstF32View& x, const ConstF32View& w, ReferenceCache* ref) {
@@ -54,18 +89,113 @@ Status build_w8a8_reference(const ConstF32View& x, const ConstF32View& w, Refere
 }
 
 Status check_fp32_output(const ConstF32View& y, const ReferenceCache& ref) {
-  if (!ref.fp32_ready || y.rows != ref.m || y.cols != ref.n) return fail("validation.fp32.ref");
+  if (!ref.fp32_ready ||
+      y.rows != ref.m ||
+      y.cols != ref.n ||
+      !valid_layout(y) ||
+      !valid_reference_size(ref.r, ref.m, ref.n) ||
+      !valid_reference_size(ref.a, ref.m, ref.n)) {
+    return fail("validation.fp32.ref");
+  }
+
+  // Check every logical element before tolerance comparison.
+  for (std::size_t i = 0; i < y.rows; ++i) {
+    for (std::size_t j = 0; j < y.cols; ++j) {
+      const std::size_t idx = i * ref.n + j;
+
+      if (!std::isfinite(y.data[i * y.ld + j])) {
+        return nonfinite("validation.fp32.y_nonfinite");
+      }
+
+      if (!std::isfinite(ref.r[idx]) ||
+          !std::isfinite(ref.a[idx])) {
+        return nonfinite("validation.fp32.reference_nonfinite");
+      }
+    }
+  }
+
   reference::ToleranceReport report;
-  return reference::check_fp32_result(y, ref.r.data(), ref.a.data(), ref.n, ref.k, ref.k <= 64, &report);
+
+  return reference::check_fp32_result(
+      y,
+      ref.r.data(),
+      ref.a.data(),
+      ref.n,
+      ref.k,
+      ref.k <= 64,
+      &report);
 }
 
-Status check_w8a8_operator(const ConstF32View& y, float scale_x, const ReferenceCache& ref) {
-  if (!ref.w8a8_ready || y.rows != ref.m || y.cols != ref.n) return fail("validation.w8a8.ref");
-  if (std::memcmp(&scale_x, &ref.scale_x, sizeof(float)) != 0) return fail("validation.w8a8.scale_x");
-  for (std::size_t i = 0; i < y.rows; ++i) {
-    if (std::memcmp(y.data + i * y.ld, ref.y.data() + i * ref.n, y.cols * sizeof(float)) != 0)
-      return fail("validation.w8a8.y_bitwise");
+Status check_w8a8_operator(const ConstF32View& y,
+                           float scale_x,
+                           const ReferenceCache& ref) {
+  if (!ref.w8a8_ready ||
+      y.rows != ref.m ||
+      y.cols != ref.n ||
+      !valid_layout(y) ||
+      !valid_reference_size(ref.y, ref.m, ref.n)) {
+    return fail("validation.w8a8.ref");
   }
+
+  // Finite checks must precede bitwise comparison.
+  for (std::size_t i = 0; i < y.rows; ++i) {
+    for (std::size_t j = 0; j < y.cols; ++j) {
+      if (!std::isfinite(y.data[i * y.ld + j])) {
+        return nonfinite("validation.w8a8.y_nonfinite");
+      }
+
+      if (!std::isfinite(ref.y[i * ref.n + j])) {
+        return nonfinite("validation.w8a8.reference_nonfinite");
+      }
+    }
+  }
+
+  if (!valid_scale(scale_x) || !valid_scale(ref.scale_x)) {
+    return fail("validation.w8a8.invalid_scale_x");
+  }
+
+  if (std::memcmp(&scale_x, &ref.scale_x, sizeof(float)) != 0) {
+    return fail("validation.w8a8.scale_x");
+  }
+
+  for (std::size_t i = 0; i < y.rows; ++i) {
+    if (std::memcmp(y.data + i * y.ld,
+                    ref.y.data() + i * ref.n,
+                    y.cols * sizeof(float)) != 0) {
+      return fail("validation.w8a8.y_bitwise");
+    }
+  }
+
+  return Status{};
+}
+
+Status check_quantized_input(const ConstI8View& xq,
+                             float scale_x,
+                             const ReferenceCache& ref) {
+  if (!ref.w8a8_ready ||
+      xq.rows != ref.m ||
+      xq.cols != ref.k ||
+      !valid_layout(xq) ||
+      !valid_reference_size(ref.xq, ref.m, ref.k)) {
+    return fail("validation.xq.ref");
+  }
+
+  if (!valid_scale(scale_x) || !valid_scale(ref.scale_x)) {
+    return fail("validation.xq.invalid_scale_x");
+  }
+
+  if (std::memcmp(&scale_x, &ref.scale_x, sizeof(float)) != 0) {
+    return fail("validation.xq.scale_x");
+  }
+
+  for (std::size_t i = 0; i < xq.rows; ++i) {
+    if (std::memcmp(xq.data + i * xq.ld,
+                    ref.xq.data() + i * ref.k,
+                    xq.cols * sizeof(std::int8_t)) != 0) {
+      return fail("validation.xq.exact");
+    }
+  }
+
   return Status{};
 }
 

@@ -105,7 +105,7 @@ endforeach()
 # ignored by e0_gate.py). tests/support/infra_cases.py, M1-R1 F01-F06, N01 and M1-R2 L1/L3/L4.
 foreach(id SUPPORT-FORMAL-01 SUPPORT-FORMAL-02 SUPPORT-FORMAL-03 SUPPORT-IMPORT-01 SUPPORT-PLATFORM-01 SUPPORT-CAMPAIGN-01
            SUPPORT-ORDER-01 SUPPORT-ORDER-02 SUPPORT-GATEBIN-01 SUPPORT-BVID-01
-           SUPPORT-GITIGNORE-01 SUPPORT-RUNNER-W1-01)
+           SUPPORT-GITIGNORE-01 SUPPORT-RUNNER-W1-01 SUPPORT-WATCHDOG-01)
   add_test(NAME ${id}
     COMMAND ${_cpulp_launcher} ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/support/infra_cases.py
             --case ${id} --variant ${CPULP_PRESET_NAME} --build-dir ${CMAKE_BINARY_DIR})
@@ -119,3 +119,24 @@ foreach(id SUPPORT-HARNESS-01 SUPPORT-GUARDED-01 SUPPORT-RNG-01 SUPPORT-PROBE-01
   set_tests_properties(${id} PROPERTIES LABELS "support" SKIP_RETURN_CODE 77 TIMEOUT 120
                                         ENVIRONMENT "${_cpulp_test_env}")
 endforeach()
+
+# Runner W3 validation regression tests (not formal E0 evidence).
+foreach(id SUPPORT-RUNNER-W3-01 SUPPORT-RUNNER-W3-02 SUPPORT-RUNNER-W3-03 SUPPORT-RUNNER-W7-01)
+  add_test(NAME ${id}
+    COMMAND ${_cpulp_launcher} $<TARGET_FILE:runner_validation_test>
+            --case ${id} --variant ${CPULP_PRESET_NAME})
+  set_tests_properties(${id} PROPERTIES
+    LABELS "support"
+    SKIP_RETURN_CODE 77
+    TIMEOUT 120
+    ENVIRONMENT "${_cpulp_test_env}")
+endforeach()
+
+# Full main-matrix release acceptance has real large shapes.
+# Keep a bounded watchdog without changing other E0 cases.
+set_tests_properties(E0-I-REL-01 PROPERTIES
+  TIMEOUT 1860
+  RUN_SERIAL TRUE)
+
+set_property(TEST E0-I-REL-01 APPEND PROPERTY
+  ENVIRONMENT "CPULP_TEST_TIMEOUT_S=1800")

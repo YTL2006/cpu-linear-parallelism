@@ -94,6 +94,68 @@ def build_info(c):
     with open(os.path.join(c.build_dir, "build_info.json")) as f:
         return json.load(f)
 
+def check_complete_session(c, out_dir, session_id):
+    manifest_path = os.path.join(
+        out_dir, "manifests", session_id + ".json"
+    )
+
+    raw_path = os.path.join(
+        out_dir, "raw", session_id + ".csv"
+    )
+
+    exists = (
+        os.path.isfile(manifest_path)
+        and os.path.isfile(raw_path)
+    )
+
+    c.check(
+        exists,
+        "%s: manifest and raw CSV exist" % session_id
+    )
+
+    if not exists:
+        return []
+
+    with open(manifest_path) as f:
+        man = json.load(f)
+
+    c.check(
+        man.get("session_id") == session_id
+        and man.get("mode") == "pilot"
+        and man.get("session_status") == "complete"
+        and man.get("exit_code") == 0,
+        "%s: complete pilot manifest" % session_id
+    )
+
+    c.check(
+        man.get("formal_authorization_id", "missing") is None,
+        "%s: pilot has no formal authorization" % session_id
+    )
+
+    with open(raw_path, newline="") as f:
+        rows = list(csv.DictReader(f))
+
+    c.check(
+        bool(rows) and all(
+            r["session_id"] == session_id
+            and r["mode"] == "pilot"
+            and r["status"] == "valid"
+            and r["error_code"] == "ok"
+            for r in rows
+        ),
+        "%s: non-empty, valid pilot rows" % session_id
+    )
+
+    rc, out = py("validate_raw.py", raw_path)
+
+    c.check(
+        rc == 0,
+        "%s: raw_v1 validation passed: %s"
+        % (session_id, out[-200:])
+    )
+
+    return rows
+
 
 # ------------------------------------------------------------------ F01 formal entry
 @case("SUPPORT-FORMAL-01")
@@ -133,10 +195,17 @@ def formal01(c):
     # Positive control: the same session arguments in pilot mode create the session files.
     pout = os.path.join(art, "pilot", "f01")
     rc, text = bench(c, "--mode", "pilot", *session_args(art, pout, MAIN, "q-m8", "f01p-r1-q-m8", "r1"), "--order", order)
-    c.check(rc == 77, "positive control: pilot session runs until the first stub (exit 77, got %d)" % rc)
-    with open(os.path.join(pout, "manifests", "f01p-r1-q-m8.json")) as f:
-        man = json.load(f)
-    c.check(man.get("formal_authorization_id", "missing") is None, "pilot manifest: formal_authorization_id null")
+    c.check(
+        rc == 0,
+        "positive control: pilot session completes "
+        "(exit 0, got %d)" % rc
+    )
+
+    check_complete_session(
+        c,
+        pout,
+        "f01p-r1-q-m8"
+    )
 
 
 @case("SUPPORT-FORMAL-02")
@@ -368,12 +437,93 @@ def import01(c):
     c.check(rc == 1 and "binary_sha256 differs" in out, "manifest binary != campaign binary: refused")
     rc, out = imp(make("mixed", mode="pilot"))
     c.check(rc == 1 and "manifest mode 'formal' in a campaign of mode 'pilot'" in out, "formal manifest in a pilot campaign: refused")
-    # Pilot policy unchanged: a real pilot campaign of not_run (stub) sessions still imports.
+    # A real, complete pilot campaign must import.
     rc, out = campaign(c, art, "imp")
-    c.check(rc == 77, "pilot campaign ran to the first stub")
-    rc, out = py("import_results.py", "--from", os.path.join(art, "pilot", "imp"), "--to", os.path.join(art, "imported", "imp"))
-    c.check(rc == 0 and os.path.isfile(os.path.join(art, "imported", "imp", "IMPORT_MANIFEST.json")),
-            "pilot campaign with not_run sessions still imports (%s)" % out.strip()[-120:])
+
+    c.check(
+        rc == 0,
+        "real pilot campaign completes (%d)" % rc
+    )
+
+    pilot_dir = os.path.join(art, "pilot", "imp")
+    imported_dir = os.path.join(art, "imported", "imp")
+
+    check_complete_session(
+        c,
+        pilot_dir,
+        "imp-r1-q-m8"
+    )
+
+    rc, out = py(
+        "import_results.py",
+        "--from", pilot_dir,
+        "--to", imported_dir
+    )
+
+    c.check(
+        rc == 0 and os.path.isfile(
+            os.path.join(imported_dir, "IMPORT_MANIFEST.json")
+        ),
+        "complete real pilot imports (%s)" % out.strip()[-120:]
+    )
+
+    source_raw = os.path.join(
+        pilot_dir, "raw", "imp-r1-q-m8.csv"
+    )
+
+    imported_raw = os.path.join(
+        imported_dir, "raw", "imp-r1-q-m8.csv"
+    )
+
+    c.check(
+        os.path.isfile(imported_raw)
+        and sha256_file(source_raw) == sha256_file(imported_raw),
+        "pilot import preserves the original raw CSV bytes"
+    )
+
+    # Preserve the original policy test independently of
+    # production stubs: pilot NOT_RUN data must not be dropped.
+    fixture = make(
+        "pilot-notrun",
+        mode="pilot",
+        man_mode="pilot",
+        aid=None,
+        man_status="not_run",
+        exit_code=77,
+        rows=lambda b: [
+            pc.raw_row(
+                **dict(
+                    b,
+                    status="not_run",
+                    error_code="not_implemented",
+                    elapsed_ns="",
+                    correctness="not_checked"
+                )
+            )
+        ]
+    )
+
+    rc, out = imp(fixture)
+
+    dest = os.path.join(
+        art, "imported", "pilot-notrun", "raw", "s1.csv"
+    )
+
+    c.check(
+        rc == 0 and os.path.isfile(dest),
+        "FIXTURE PASS: pilot NOT_RUN session imports"
+    )
+
+    if os.path.isfile(dest):
+        with open(dest, newline="") as f:
+            imported = list(csv.DictReader(f))
+
+        c.check(
+            len(imported) == 1
+            and imported[0]["status"] == "not_run"
+            and imported[0]["error_code"] == "not_implemented",
+            "pilot import preserves NOT_RUN rows"
+        )
 
 
 # ------------------------------------------------------------------ F02 platform binding
@@ -437,12 +587,49 @@ def index_entries(art, cid):
 @case("SUPPORT-CAMPAIGN-01")
 def campaign01(c):
     art = c.tmp("art")
+
     rc, out = campaign(c, art, "c1")
-    c.check(rc == 77, "first session (stub -> not_run) exit 77 (%d)" % rc)
+
+    c.check(
+        rc == 0,
+        "first pilot session completes (%d)" % rc
+    )
+
+    c1_dir = os.path.join(art, "pilot", "c1")
+
+    check_complete_session(
+        c, c1_dir, "c1-r1-q-m8"
+    )
+
     rc, out = campaign(c, art, "c1", blocks="up-m1")
-    c.check(rc == 77, "consistent append with the same identity accepted (%d: %s)" % (rc, out[-200:]))
-    sessions = {e["session_id"] for e in index_entries(art, "c1")}
-    c.check(sessions == {"c1-r1-q-m8", "c1-r1-up-m1"}, "both sessions indexed (%s)" % sorted(sessions))
+
+    c.check(
+        rc == 0,
+        "consistent append with the same identity accepted "
+        "(%d: %s)" % (rc, out[-200:])
+    )
+
+    check_complete_session(
+        c, c1_dir, "c1-r1-up-m1"
+    )
+
+    entries = index_entries(art, "c1")
+
+    sessions = {e["session_id"] for e in entries}
+
+    c.check(
+        sessions == {"c1-r1-q-m8", "c1-r1-up-m1"},
+        "both sessions indexed (%s)" % sorted(sessions)
+    )
+
+    c.check(
+        all(
+            e["status"] == "complete"
+            and e["exit_code"] == 0
+            for e in entries
+        ),
+        "both indexed sessions completed successfully"
+    )
     n_before = files_under(os.path.join(art, "pilot", "c1"))
     rc, out = campaign(c, art, "c1", blocks="up-m8", seed="2")
     c.check(rc == 2 and "identity changed: input_seed" in out, "changed input seed rejected")
@@ -467,7 +654,16 @@ def campaign01(c):
     # E2a: recorded plan hash == the E2a TSV actually used.
     e2a_sha = sha256_file(E2A)
     rc, out = campaign(c, art, "e2", "--replicate-id", "b1", blocks="e2a")
-    c.check(rc == 77, "E2a session runs to the first stub (%d)" % rc)
+    c.check(
+        rc == 0,
+        "E2a session completes (%d)" % rc
+    )
+
+    check_complete_session(
+        c,
+        os.path.join(art, "pilot", "e2"),
+        "e2-b1-e2a"
+    )
     with open(os.path.join(art, "pilot", "e2", "campaign.json")) as f:
         cjson = json.load(f)
     c.check(cjson["e2a_plan_sha256"] == e2a_sha and cjson["plan_sha256"] == sha256_file(MAIN),
@@ -478,6 +674,20 @@ def campaign01(c):
         man = json.load(f)
     c.check(man["contracts"]["matrix_sha256"] == e2a_sha, "manifest matrix_sha256 == E2a TSV hash")
     rc, out = campaign(c, art, "mix", blocks="q-m8,e2a")
+    c.check(
+        rc == 0,
+        "mixed main and E2a campaign completes (%d)" % rc
+    )
+
+    mix_dir = os.path.join(art, "pilot", "mix")
+
+    check_complete_session(
+        c, mix_dir, "mix-r1-q-m8"
+    )
+
+    check_complete_session(
+        c, mix_dir, "mix-r1-e2a"
+    )
     ents = {e["session_id"]: e["plan_sha256"] for e in index_entries(art, "mix")}
     c.check(ents.get("mix-r1-q-m8") == sha256_file(MAIN) and ents.get("mix-r1-e2a") == e2a_sha,
             "mixed blocks: each session uses its own plan (%s)" % ents)
@@ -521,16 +731,127 @@ def order01(c):
     c.check(rc == 0 and sorted(x[3] for x in calls) == sorted(q) and all(x[2] == "run_config" for x in calls),
             "main block q-m8: each configuration exactly once via run_config (%d calls)" % len(calls))
     c.check(not os.path.exists(os.path.join(art, "dry")), "dry runs created no output directory")
-    # Real (non-dry) E2a pilot session: one not_run row per planned call.
+    # Real E2a pilot: one timed sequence and one untimed
+    # replay per planned call.
     out_dir = os.path.join(art, "pilot", "e2a-run")
-    rc, text = bench(c, "--mode", "pilot", "--order", order,
-                     *session_args(art, out_dir, E2A, "e2a", "o1-b1-e2a", "b1"))
-    c.check(rc == 77, "E2a pilot runs to the first stub (%d)" % rc)
-    rows = list(csv.DictReader(open(os.path.join(out_dir, "raw", "o1-b1-e2a.csv"), newline="")))
-    c.check(len(rows) == 54 and all(r["sample_kind"] == "sequence" and r["status"] == "not_run" for r in rows),
-            "raw: 54 not_run sequence rows (one per planned call, not 18 or 162; got %d)" % len(rows))
-    rc, vout = py("validate_raw.py", os.path.join(out_dir, "raw", "o1-b1-e2a.csv"))
-    c.check(rc == 0, "raw passes validate_raw.py (unique keys): %s" % vout[-200:])
+    sid = "o1-b1-e2a"
+
+    rc, out = bench(
+        c,
+        "--mode", "pilot",
+        "--order", order,
+        *session_args(
+            art, out_dir, E2A, "e2a", sid, "b1"
+        )
+    )
+
+    c.check(
+        rc == 0,
+        "E2a pilot completes (%d)" % rc
+    )
+
+    rows = check_complete_session(c, out_dir, sid)
+
+    seq = [
+        r for r in rows
+        if r["sample_kind"] == "sequence"
+    ]
+
+    replay = [
+        r for r in rows
+        if r["sample_kind"] == "sequence_replay"
+    ]
+
+    c.check(
+        len(rows) == 108
+        and len(seq) == 54
+        and len(replay) == 54,
+        "54 sequence rows and 54 replay rows"
+    )
+
+    # Independently reconstruct the expected execution order
+    # from the supplied order file.
+    per_cell = {}
+    expected = {}
+
+    with open(order, newline="") as f:
+        for r in csv.DictReader(f, delimiter="\t"):
+            if r["replicate"] != "b1" or r["block"] != "e2a":
+                continue
+
+            cid = r["config_id"]
+            sample_index = per_cell.get(cid, 0)
+
+            expected[(cid, str(sample_index))] = r["position"]
+
+            per_cell[cid] = sample_index + 1
+
+    c.check(
+        len(expected) == 54
+        and set(per_cell) == set(cells)
+        and all(n == 3 for n in per_cell.values()),
+        "expected order contains three calls per E2a cell"
+    )
+
+    seq_by_key = {
+        (r["config_id"], r["sample_index"]): r
+        for r in seq
+    }
+
+    replay_by_key = {
+        (r["config_id"], r["sample_index"]): r
+        for r in replay
+    }
+
+    c.check(
+        set(seq_by_key) == set(expected)
+        and set(replay_by_key) == set(expected),
+        "every planned call has a sequence/replay pair"
+    )
+
+    expected_r = {
+        r["config_id"]: r["sequence_r"]
+        for r in plan_rows(E2A)
+    }
+
+    for key, position in expected.items():
+        s = seq_by_key.get(key)
+        t = replay_by_key.get(key)
+
+        c.check(
+            s is not None and t is not None,
+            "%s: pair exists" % (key,)
+        )
+
+        if s is None or t is None:
+            continue
+
+        sequence_id = key[0] + "-seq" + key[1]
+
+        c.check(
+            s["sequence_id"] == sequence_id
+            and t["sequence_id"] == sequence_id
+            and s["execution_order"] == position
+            and t["execution_order"] == position
+            and s["sequence_r"] == expected_r[key[0]]
+            and t["sequence_r"] == expected_r[key[0]],
+            "%s: sequence identity and order match" % (key,)
+        )
+
+        c.check(
+            s["correctness"] == "pass"
+            and t["correctness"] == "pass"
+            and bool(s["checksum"])
+            and s["checksum"] == t["checksum"],
+            "%s: replay validates the timed output" % (key,)
+        )
+
+        c.check(
+            bool(s["elapsed_ns"])
+            and int(s["elapsed_ns"]) > 0
+            and t["elapsed_ns"] == "",
+            "%s: only sequence carries elapsed time" % (key,)
+        )
 
 
 def bad_order_case(c, art, name, lines, rep, block, plan, expect):
@@ -730,6 +1051,18 @@ def runner_w101(c):
         with open(path, newline="") as f:
             return list(csv.DictReader(f))
 
+    def read_placement(session):
+        path = os.path.join(
+            art, session, "placement",
+            session + ".jsonl"
+        )
+
+        with open(path) as f:
+            return [
+                json.loads(line)
+                for line in f
+            ]
+
     # Injection must be rejected outside E0 mode.
     rc, out = bench(
         c, *args("reject-pilot", mode="pilot"),
@@ -778,6 +1111,72 @@ def runner_w101(c):
         return
 
     baseline = read_raw("baseline")
+
+    if rc == 1:
+        placement = read_placement("baseline")
+
+        c.check(
+            len(placement) == 2,
+            "both attempted configurations have placement records"
+        )
+
+        c.check(
+            [p["config_id"] for p in placement]
+            == ["w1-first", "w1-second"],
+            "placement records preserve execution order"
+        )
+
+        allowed = sorted(os.sched_getaffinity(0))
+
+        for p in placement:
+            caller = p["caller"]
+
+            c.check(
+                p["schema_version"] == "placement_v1",
+                "placement schema version"
+            )
+
+            c.check(
+                p["session_id"] == "baseline",
+                "placement session identity"
+            )
+
+            c.check(
+                caller["original_allowed"] == allowed,
+                "caller original affinity mask recorded"
+            )
+
+            c.check(
+                caller["requested_cpu"]
+                == caller["observed_cpu"]
+                == allowed[0],
+                "caller affinity readback matches CPU map"
+            )
+
+            c.check(
+                caller["acquire_status"]["error_code"] == "ok",
+                "successful acquire recorded"
+            )
+
+            c.check(
+                caller["release_status"]["error_code"] == "ok",
+                "successful restore recorded"
+            )
+
+            c.check(
+                p["executor_start_status"] is None,
+                "planner failure prevents executor start"
+            )
+
+            c.check(
+                p["start_report"] is None,
+                "no fabricated worker report"
+            )
+
+            c.check(
+                p["spawn_calls"] == [],
+                "no fabricated Spawn calls"
+            )
 
     first_baseline = [
         r for r in baseline
@@ -857,6 +1256,42 @@ def runner_w101(c):
         return
 
     rows = read_raw("injected")
+    placement = read_placement("injected")
+
+    c.check(
+        len(placement) == 1,
+        "only the attempted configuration has placement evidence"
+    )
+
+    if len(placement) == 1:
+        p = placement[0]
+        caller = p["caller"]
+
+        c.check(
+            p["config_id"] == "w1-first",
+            "placement belongs to first configuration"
+        )
+
+        c.check(
+            caller["acquire_status"]["error_code"] == "ok",
+            "caller acquisition succeeded"
+        )
+
+        c.check(
+            caller["release_status"]["error_code"]
+            == "affinity_restore_failed",
+            "placement records actual restore failure"
+        )
+
+        c.check(
+            p["executor_start_status"] is None,
+            "executor was not started"
+        )
+
+        c.check(
+            p["spawn_calls"] == [],
+            "no Spawn calls were executed"
+        )
 
     first = [
         r for r in rows
@@ -991,6 +1426,208 @@ def runner_w101(c):
     c.check(
         rc == 0,
         "raw_v1 validation passed: %s" % out[-200:]
+    )
+
+@case("SUPPORT-WATCHDOG-01")
+def watchdog01(c):
+    """Timeout must fail closed, preserve its structured
+    record, and report no sanitizer errors.
+    """
+    art = c.tmp("watchdog")
+
+    results_dir = os.path.join(art, "case-results")
+    os.makedirs(results_dir)
+
+    exe = os.path.join(
+        c.build_dir,
+        "bin",
+        "tests",
+        "support_selftest"
+    )
+
+    bi = build_info(c)
+    variant = bi["preset"]
+
+    c.check(
+        os.path.isfile(exe),
+        "support_selftest executable exists"
+    )
+
+    if not os.path.isfile(exe):
+        return
+
+    # Isolate fixture evidence from real E0 case records.
+    env = os.environ.copy()
+
+    env["CPULP_TEST_TIMEOUT_S"] = "1"
+    env["CPULP_E0_RESULTS_DIR"] = results_dir
+    env["CPULP_E0_VARIANT"] = variant
+
+    env["CPULP_BUILD_INFO"] = os.path.join(
+        c.build_dir, "build_info.json"
+    )
+
+    # Make a TSan finding distinguishable from the
+    # expected watchdog exit code (1).
+    if variant == "dev-tsan":
+        tsan = env.get("TSAN_OPTIONS", "")
+
+        env["TSAN_OPTIONS"] = (
+            (tsan + ":" if tsan else "")
+            + "halt_on_error=1:exitcode=66"
+        )
+
+    # Positive control: the watchdog must not break a
+    # test that completes normally.
+    normal = subprocess.run(
+        [
+            exe,
+            "--case", "FIXTURE-PASS",
+            "--variant", variant
+        ],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        universal_newlines=True,
+        timeout=30
+    )
+
+    c.check(
+        normal.returncode == 0
+        and "[PASS]" in normal.stdout,
+        "normal fixture completes without timeout: %s"
+        % normal.stdout[-500:]
+    )
+
+    # Negative fixture: continuously increments the
+    # test counter until the watchdog terminates it.
+    fixture_id = "E0-FIXTURE-WATCHDOG"
+
+    result = subprocess.run(
+        [
+            exe,
+            "--case", fixture_id,
+            "--variant", variant
+        ],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        universal_newlines=True,
+        timeout=30
+    )
+
+    c.check(
+        result.returncode == 1,
+        "timeout exits 1, got %d: %s"
+        % (result.returncode, result.stdout[-1000:])
+    )
+
+    c.check(
+        "[FAIL] E0-FIXTURE-WATCHDOG: watchdog timeout"
+        in result.stdout,
+        "watchdog emits the timeout failure message"
+    )
+
+    sanitizer_markers = (
+        "ThreadSanitizer",
+        "AddressSanitizer",
+        "UndefinedBehaviorSanitizer",
+        "runtime error:"
+    )
+
+    c.check(
+        not any(
+            marker in result.stdout
+            for marker in sanitizer_markers
+        ),
+        "timeout path has no sanitizer diagnostics: %s"
+        % result.stdout[-1000:]
+    )
+
+    record_path = os.path.join(
+        results_dir,
+        "%s.%s.json" % (fixture_id, variant)
+    )
+
+    c.check(
+        os.path.isfile(record_path),
+        "watchdog writes a structured case record"
+    )
+
+    if not os.path.isfile(record_path):
+        return
+
+    with open(record_path) as f:
+        record = json.load(f)
+
+    c.check(
+        record.get("schema_version")
+        == "e0_case_result_v1",
+        "case result schema is preserved"
+    )
+
+    c.check(
+        record.get("id") == fixture_id
+        and record.get("variant") == variant,
+        "fixture identity is preserved"
+    )
+
+    c.check(
+        record.get("result") == "FAIL",
+        "timeout record is FAIL, not PASS or NOT_RUN"
+    )
+
+    c.check(
+        record.get("reason")
+        == "watchdog timeout (deadlock or hang)",
+        "timeout replaces the provisional failure reason"
+    )
+
+    checks = record.get("checks_executed")
+
+    c.check(
+        type(checks) is int and checks > 0,
+        "timeout record contains a positive check count"
+    )
+
+    c.check(
+        record.get("build_variant_id")
+        == bi["build_variant_id"]
+        and record.get("source_rev")
+        == bi["source_rev"]
+        and record.get("source_tree_sha256")
+        == bi["source_tree_sha256"],
+        "timeout record preserves build/source identity"
+    )
+
+    c.check(
+        record.get("executable")
+        == "tests/support_selftest",
+        "timeout record identifies the test executable"
+    )
+
+    c.check(
+        record.get("binary_sha256")
+        == sha256_file(exe)
+        == bi["binaries"]["tests/support_selftest"],
+        "timeout record preserves the executable SHA-256"
+    )
+
+    c.check(
+        bool(record.get("started_utc"))
+        and bool(record.get("finished_utc")),
+        "timeout record includes both timestamps"
+    )
+
+    c.check(
+        os.listdir(results_dir)
+        == [os.path.basename(record_path)],
+        "isolated fixture leaves only one final case record"
+    )
+
+    print(
+        "Watchdog timeout fixture: checks_executed=%s"
+        % checks
     )
 
 if __name__ == "__main__":
