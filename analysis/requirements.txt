@@ -1,0 +1,3 @@
+# analysis/requirements.txt (WP-B5). The analysis core uses the Python standard library only.
+# numpy / pandas / matplotlib need team approval first (D-19); add pinned versions here
+# (name==version) only after that approval, then install into the repo-local .venv/.
