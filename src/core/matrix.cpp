@@ -15,6 +15,10 @@
 #include <cstdlib>
 #include <limits>
 
+#if defined(CPULP_FAULT_INJECTION)
+#include "core/fault_bridge.hpp"  // test-only, internal to src/core (B_SPEC §4.1)
+#endif
+
 namespace cpulp {
 
   namespace {
@@ -211,9 +215,13 @@ namespace cpulp {
       return make_error(ErrorCode::kSizeOverflow, kSite);
     }
 
-    // TODO(WP-B1 x WP-C2a): read the Core test-only fault bridge here (fail_aligned_alloc,
-    // CPULP_FAULT_INJECTION builds only) and return kAllocationFailed without allocating.
-    // The bridge does not exist yet; A coordinates it (B_SPEC §4.1).
+#if defined(CPULP_FAULT_INJECTION)
+    // Test-only fault hook (E0-U-MAT-10 (c), B_SPEC §4.1): set by FaultPlan::fail_aligned_alloc
+    // through the Core bridge. Simulates a posix_memalign failure; *out stays unchanged.
+    if (detail::aligned_alloc_fault_enabled()) {
+      return make_error(ErrorCode::kAllocationFailed, kSite);
+    }
+#endif
 
     void* p = nullptr;
     const int rc = posix_memalign(&p, kAlignmentBytes, bytes);
