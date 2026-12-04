@@ -79,6 +79,23 @@ def formal_problems(src, campaign, index):
             auth = json.load(f)
         if auth.get("preflight") != "PASS" or auth.get("campaign_id") != campaign.get("campaign_id"):
             errors.append("%s: authorization %s is not a PASS record of this campaign" % (where, aid))
+        if auth.get("formal_authorization_id") != aid:
+            errors.append(
+                "%s: authorization ID does not match its record"
+                % where
+            )
+
+        authorized_sessions = auth.get("session_ids")
+
+        if (
+            not isinstance(authorized_sessions, list)
+            or man.get("session_id") not in authorized_sessions
+        ):
+            errors.append(
+                "%s: session not covered by authorization %s"
+                % (where, aid)
+            )
+
         build = man.get("build") or {}
         if build.get("binary_sha256") != campaign.get("binary_sha256") or auth.get("binary_sha256") != campaign.get("binary_sha256"):
             errors.append("%s: binary_sha256 differs from campaign.json / authorization" % where)
@@ -111,8 +128,14 @@ def formal_session_problems(src, campaign, index):
     for sid, recs in sorted(sessions.items(), key=lambda kv: str(kv[0])):
         paths = [r.get("path") for r in recs]
         raw, man = "raw/%s.csv" % sid, "manifests/%s.json" % sid
-        if paths.count(raw) != 1 or paths.count(man) != 1:
-            errors.append("session %s: needs exactly one %s and one %s in the index (got %s)" % (sid, raw, man, paths))
+        placement = "placement/%s.jsonl" % sid
+
+        if any(paths.count(path) != 1
+               for path in (raw, man, placement)):
+            errors.append(
+                "session %s: needs exactly one raw, manifest and placement artifact in the index (got %s)"
+                % (sid, paths)
+            )
             continue
         if len(set(paths)) != len(paths):
             errors.append("session %s: duplicate index entries" % sid)
@@ -158,6 +181,12 @@ def main():
             errors.append("indexed file missing: %s" % rec["path"])
         elif sha256_file(p) != rec["sha256"]:
             errors.append("SHA-256 mismatch: %s" % rec["path"])
+    if errors:
+        for error in errors[:50]:
+            print("ERROR " + error)
+        print("RESULT: FAIL (nothing copied)")
+        return 1
+
     campaign = {}
     cj = os.path.join(src, "campaign.json")
     if os.path.isfile(cj):

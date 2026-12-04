@@ -28,11 +28,37 @@ std::uint64_t fnv1a64_bytes(const void* data, std::size_t bytes) noexcept {
   return h;
 }
 
-std::uint64_t derive_seed(std::uint64_t input_seed, const std::string& family, std::size_t m,
+std::uint64_t derive_seed(std::uint64_t input_seed,
+                          const std::string& campaign_id,
+                          const std::string& replicate_id,
+                          const std::string& family, std::size_t m,
                           const char* stream) {
-  const std::string tag = family + "|m" + std::to_string(m) + "|" + stream;
-  SplitMix64 g{input_seed ^ fnv1a64_bytes(tag.data(), tag.size())};
-  return g.next();
+    std::string rep = replicate_id;
+
+    // Match E2a b_k with its main-matrix counterpart r_k.
+    if(rep.size() == 2 && rep[0] == 'b' &&
+       rep[1] >= '1' && rep[1] <= '6') {
+        rep[0] = 'r';
+    }
+
+    // Length-prefix strings to avoid ambiguous concatenation.
+    const auto encode = [](const std::string& value) {
+        return std::to_string(value.size()) + ":" + value;
+    };
+
+    const std::string tag =
+        "cpulp-input-v2|" +
+        encode(campaign_id) + "|" +
+        encode(rep) + "|" +
+        encode(family) + "|" +
+        std::to_string(m) + "|" +
+        stream;
+
+    SplitMix64 g{
+        input_seed ^ fnv1a64_bytes(tag.data(), tag.size())
+    };
+
+    return g.next();
 }
 
 void fill_uniform(float* data, std::size_t rows, std::size_t cols, std::size_t ld,

@@ -7,6 +7,7 @@ add_library(cpulp_bench_lib STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/inputs.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/json_util.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/manifest.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/numerical_evidence.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/placement.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/raw_writer.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/scopes.cpp

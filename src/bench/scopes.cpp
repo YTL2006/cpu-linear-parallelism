@@ -120,8 +120,12 @@ Status prepare_block(const std::vector<ConfigRow>& rows, const SessionContext& s
   if (!st.ok()) return st;
   const F32View xv = in->x.view();
   const F32View wv = in->w.view();
-  fill_uniform(xv.data, s.m, s.k, s.k, derive_seed(session.input_seed, in->family, s.m, "X"));
-  fill_uniform(wv.data, s.k, s.n, s.n, derive_seed(session.input_seed, in->family, s.m, "W"));
+  fill_uniform(xv.data, s.m, s.k, s.k, derive_seed(
+      session.input_seed, session.campaign_id,
+      session.replicate_id, in->family, s.m, "X"));
+  fill_uniform(wv.data, s.k, s.n, s.n, derive_seed(
+      session.input_seed, session.campaign_id,
+      session.replicate_id, in->family, s.m, "W"));
   switch (inject) {
     case InjectNonFinite::kXNan: xv.data[0] = std::numeric_limits<float>::quiet_NaN(); break;
     case InjectNonFinite::kXInf: xv.data[0] = std::numeric_limits<float>::infinity(); break;

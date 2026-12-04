@@ -101,6 +101,45 @@ CPULP_CASE("SUPPORT-RNG-01") {
   }
   CPULP_CHECK(same);
   CPULP_CHECK(in_range);
+
+  // D-28 seed identity regression.
+  using cpulp::bench::derive_seed;
+
+  const auto seed = derive_seed(1, "c1", "r1", "q", 1, "X");
+
+  // Fixed known-answer vector for cpulp-input-v2.
+  CPULP_CHECK(seed == 0x1e12822df7b3cd85ULL);
+
+  // Reproducible identity.
+  CPULP_CHECK(seed == derive_seed(1, "c1", "r1", "q", 1, "X"));
+
+  // Each independent identity dimension changes the stream.
+  CPULP_CHECK(seed != derive_seed(2, "c1", "r1", "q", 1, "X"));
+  CPULP_CHECK(seed != derive_seed(1, "c2", "r1", "q", 1, "X"));
+  CPULP_CHECK(seed != derive_seed(1, "c1", "r2", "q", 1, "X"));
+  CPULP_CHECK(seed != derive_seed(1, "c1", "r1", "up", 1, "X"));
+  CPULP_CHECK(seed != derive_seed(1, "c1", "r1", "q", 8, "X"));
+  CPULP_CHECK(seed != derive_seed(1, "c1", "r1", "q", 1, "W"));
+
+  // E2a matched counterpart input identity.
+  for(int i = 1; i <= 6; ++i) {
+      const auto main_rep = "r" + std::to_string(i);
+      const auto seq_rep = "b" + std::to_string(i);
+
+      for(const char* stream : {"X", "W"}) {
+          CPULP_CHECK(
+              derive_seed(1, "c1", main_rep, "q", 1, stream) ==
+              derive_seed(1, "c1", seq_rep, "q", 1, stream)
+          );
+      }
+  }
+
+  // Length-prefix encoding avoids ambiguous string boundaries.
+  CPULP_CHECK(
+      derive_seed(1, "a|b", "c", "q", 1, "X") !=
+      derive_seed(1, "a", "b|c", "q", 1, "X")
+  );
+
 }
 
 CPULP_CASE("SUPPORT-PROBE-01") {

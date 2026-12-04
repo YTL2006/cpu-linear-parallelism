@@ -131,3 +131,10 @@ Contract Review 會議中逐項勾選；全部完成後，組長依 `01` §7 把
 - [ ] 版本字串改為 `cpulp_api_v1.0`。
 - [ ] 依 `01` §7 完成 `docs/` 轉寫，轉寫 commit 附每份檔案的 SHA-256 對照。
 - [ ] 建立 WP-0 skeleton（下一個 milestone，`09` §3）。
+
+## Experimental matrix freeze — 2026-12-04
+
+The project lead freezes the existing main and E2a matrices without changing the experimental treatments. Formal execution remains subject to the existing E0 and preflight gates.
+
+FROZEN-SHA256 configs/generated/main_matrix_v1.tsv f9bcf24bd3d23dc0bb207d324d5d2ac5c012de7fb4daf13851a73fbec9d067f8
+FROZEN-SHA256 configs/generated/e2a_cells_v1.tsv c382b5cb0706cc4f31035fcce2df4c90e63119be3785739ff1e948166b50d053

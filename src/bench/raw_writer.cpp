@@ -2,6 +2,7 @@
 #include "bench/raw_writer.hpp"
 
 #include <vector>
+#include <cerrno>
 
 #include "cpulp/version.hpp"
 
@@ -44,11 +45,24 @@ Status RawWriter::open(const char* path, const SessionContext& session) {
   file_ = std::fopen(path, "wx");   // C11 exclusive mode: never overwrite an existing file
   if (file_ == nullptr) return Status{ErrorCode::kInvalidArgument, 0, "raw_writer.open.exclusive"};
   session_ = session;
-  for (std::size_t i = 0; i < kRawColumnCount; ++i) {
-    std::fputs(kRawColumns[i], file_);
-    std::fputc(i + 1 < kRawColumnCount ? ',' : '\n', file_);
+  rows_ = 0;
+  errno = 0;
+
+  for(std::size_t i = 0; i < kRawColumnCount; ++i) {
+      if(std::fputs(kRawColumns[i], file_) == EOF ||
+         std::fputc(i + 1 < kRawColumnCount ? ',' : '\n', file_) == EOF) {
+          const int err = errno;
+          (void)close();
+          return Status{ErrorCode::kInternal, err, "raw_writer.header.write"};
+      }
   }
-  std::fflush(file_);
+
+  if(std::fflush(file_) != 0 || std::ferror(file_)) {
+      const int err = errno;
+      (void)close();
+      return Status{ErrorCode::kInternal, err, "raw_writer.header.flush"};
+  }
+
   return Status{};
 }
 
@@ -68,21 +82,38 @@ Status RawWriter::write(const SampleRecord& r) {
       r.scale_x, r.scale_w, r.checksum, to_csv(r.correctness), to_csv(r.status), r.error_code,
       r.error_site, signed_num(r.sys_errno)};
   if (f.size() != kRawColumnCount) return Status{ErrorCode::kInternal, 0, "raw_writer.width"};
-  for (std::size_t i = 0; i < f.size(); ++i) {
-    const std::string e = csv_escape(f[i]);
-    std::fwrite(e.data(), 1, e.size(), file_);
-    std::fputc(i + 1 < f.size() ? ',' : '\n', file_);
+  errno = 0;
+
+  if(std::ferror(file_)) {
+      return Status{ErrorCode::kInternal, errno, "raw_writer.previous_error"};
   }
-  if (std::fflush(file_) != 0) return Status{ErrorCode::kInternal, 0, "raw_writer.flush"};
+
+  for(std::size_t i = 0; i < f.size(); ++i) {
+      const std::string e = csv_escape(f[i]);
+
+      if(std::fwrite(e.data(), 1, e.size(), file_) != e.size() ||
+         std::fputc(i + 1 < f.size() ? ',' : '\n', file_) == EOF) {
+          return Status{ErrorCode::kInternal, errno, "raw_writer.write"};
+      }
+  }
+
+  if(std::fflush(file_) != 0 || std::ferror(file_)) {
+      return Status{ErrorCode::kInternal, errno, "raw_writer.flush"};
+  }
   ++rows_;
   return Status{};
 }
 
 Status RawWriter::close() {
   if (file_ == nullptr) return Status{};
+  errno = 0;
   const int rc = std::fclose(file_);
+  const int err = errno;
   file_ = nullptr;
-  return rc == 0 ? Status{} : Status{ErrorCode::kInternal, 0, "raw_writer.close"};
+
+  return rc == 0
+      ? Status{}
+      : Status{ErrorCode::kInternal, err, "raw_writer.close"};
 }
 
 }  // namespace cpulp::bench
