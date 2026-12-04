@@ -56,6 +56,31 @@ struct SequenceBuffers {
   W8A8PreparedWeights pw;
 };
 
+void capture_spawn_placement(
+    PlacementEvidence* evidence,
+    SampleKind kind,
+    std::int64_t call_index,
+    std::size_t active_p,
+    const Status& st,
+    const Executor& executor) {
+
+    if(evidence == nullptr) return;
+
+    SpawnCallPlacement snapshot{};
+
+    snapshot.sample_kind = kind;
+    snapshot.sample_index = call_index;
+    snapshot.active_p = active_p;
+    snapshot.status = st;
+
+    if(st.ok()) {
+        snapshot.report = executor.worker_affinity_report();
+    }
+
+    // Capacity is reserved before the sequence timer.
+    evidence->spawn_calls.push_back(snapshot);
+}
+
 struct ReplayOutcome {
   Status first;
   Status restore;
@@ -65,7 +90,9 @@ ReplayOutcome run_untimed_replay(const ConfigRow& row, const SessionContext& ses
                                  const BlockInputs& inputs, bool have_seq_checksum,
                                  std::uint64_t seq_checksum, std::uint64_t* replay_checksum_out,
                                  bool* have_replay_checksum_out, OperatorCallInfo* replay_info_out,
-                                 float* replay_scale_w_out) {
+                                 float* replay_scale_w_out,
+                                 std::string* replay_wq_hash_out,
+                                 PlacementEvidence* evidence) {
   const bool w8 = row.dtype == DType::kW8A8;
   const Shape& s = inputs.shape;
   Status first;
@@ -127,18 +154,79 @@ ReplayOutcome run_untimed_replay(const ConfigRow& row, const SessionContext& ses
     const ConstF32View wv = inputs.w.view();
     st = w8 ? linear_w8a8(xv, buf->pw, buf->y.view(), buf->ws, plan, *executor, replay_info_out)
             : linear_fp32(xv, wv, buf->y.view(), plan, *executor, replay_info_out);
+
+    if(evidence != nullptr &&
+       row.executor == ExecutorKind::kSpawn) {
+        capture_spawn_placement(
+            evidence,
+            SampleKind::kSequenceReplay,
+            0,
+            plan.active_p,
+            st,
+            *executor
+        );
+    }
+
     note(st);
   }
 
   if (first.ok()) {
     const ConstF32View yv = as_const(buf->y.view());
-    *replay_checksum_out = checksum_f32(yv);
-    *have_replay_checksum_out = true;
-    st = w8 ? check_w8a8_operator(yv, replay_info_out->scale_x, inputs.ref)
-            : check_fp32_output(yv, inputs.ref);
-    if (st.ok() && (!have_seq_checksum || *replay_checksum_out != seq_checksum)) {
-      st = Status{ErrorCode::kValidationFailed, 0, "sequence.replay.checksum_mismatch"};
+
+    st = w8
+        ? check_w8a8_operator(
+            yv, replay_info_out->scale_x, inputs.ref)
+        : check_fp32_output(yv, inputs.ref);
+
+    if(st.ok() && w8) {
+        st = check_quantized_input(
+            as_const(buf->ws.xq.view()),
+            replay_info_out->scale_x,
+            inputs.ref
+        );
     }
+
+    if(st.ok() && w8) {
+        st = check_prepared_weights(
+            as_const(buf->pw.wq.view()),
+            buf->pw.scale_w,
+            inputs.ref
+        );
+    }
+
+    if(st.ok() && w8) {
+        // Hash the actual replay buffer, not the timed record.
+        CPULP_TRACE("sequence_replay_wq_hash");
+
+        const ConstI8View wqv = as_const(buf->pw.wq.view());
+
+        *replay_wq_hash_out = hex64(
+            fnv1a64_logical(
+                wqv.data,
+                sizeof(std::int8_t),
+                wqv.rows,
+                wqv.cols,
+                wqv.ld
+            )
+        );
+    }
+
+    // Never produce a successful replay checksum
+    // before finite and numerical validation.
+    if(st.ok()) {
+        *replay_checksum_out = checksum_f32(yv);
+        *have_replay_checksum_out = true;
+
+        if(!have_seq_checksum ||
+           *replay_checksum_out != seq_checksum) {
+            st = Status{
+                ErrorCode::kValidationFailed,
+                0,
+                "sequence.replay.checksum_mismatch"
+            };
+        }
+    }
+
     note(st);
   }
 
@@ -150,7 +238,9 @@ ReplayOutcome run_untimed_replay(const ConfigRow& row, const SessionContext& ses
 
 Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
                          const BlockInputs& inputs, std::uint32_t sequence_index,
-                         std::int64_t execution_order, std::vector<SampleRecord>* out) {
+                         std::int64_t execution_order,
+                         std::vector<SampleRecord>* out,
+                         PlacementEvidence* evidence) {
   if (out == nullptr || row.scope != Scope::kSequenceTotalV1 || row.sequence_r == 0) {
     return Status{ErrorCode::kInvalidArgument, 0, "run_sequence_cell.args"};
   }
@@ -174,7 +264,6 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
 
   std::string wait_policy;
   std::string sync_impl;
-  std::string wq_hash_str;
   float scale_w_val = 0.0f;
   bool have_scale_w = false;
   OperatorCallInfo last_info{};
@@ -184,6 +273,20 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
   std::uint64_t seq_checksum = 0;
   bool have_seq_checksum = false;
 
+  if(evidence != nullptr) {
+      *evidence = PlacementEvidence{};
+
+      if(session.cpu_map.size > 0) {
+          evidence->caller_requested_cpu =
+              session.cpu_map.cpu[0];
+      }
+
+      if(row.executor == ExecutorKind::kSpawn) {
+          // R timed calls plus one untimed replay.
+          evidence->spawn_calls.reserve(row.sequence_r + 1);
+      }
+  }
+
   // ---- sequence_total_v1 timed section: Q1..Q10 (04 §2.6) ----
   CPULP_TRACE("timer_start");
   const std::int64_t t0 = now_ns();
@@ -191,6 +294,16 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
   // Q1: caller affinity save, map validation, pin cpu[0], readback
   Status st = placement.acquire(session.cpu_map, row.requested_p);
   note(st);
+
+  if(evidence != nullptr) {
+      evidence->acquire_status = st;
+
+      if(placement.acquired()) {
+          evidence->original_allowed = placement.original_allowed();
+          evidence->caller_observed_cpu =
+              placement.caller_observed_cpu();
+      }
+  }
 
   // Q2: allocate + first-touch on pinned caller
   if (first.ok()) {
@@ -213,8 +326,8 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
       buf->pw.w_hash = inputs.w_hash;
       scale_w_val = buf->pw.scale_w;
       have_scale_w = true;
-      const ConstI8View wqv = as_const(buf->pw.wq.view());
-      wq_hash_str = hex64(fnv1a64_logical(wqv.data, sizeof(std::int8_t), wqv.rows, wqv.cols, wqv.ld));
+      // No Wq hashing or provenance logging in Q3.
+      // Wq identity is established by untimed validation.
     }
     note(st);
   }
@@ -238,6 +351,16 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
       sync_impl = executor->sync_impl_id();
       st = executor->start(placement);
     }
+
+    if(evidence != nullptr) {
+        evidence->start_status = st;
+
+        if(st.ok() && executor) {
+            evidence->start_report =
+                executor->worker_affinity_report();
+        }
+    }
+
     note(st);
   }
 
@@ -249,6 +372,18 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
       OperatorCallInfo call_info{};
       st = w8 ? linear_w8a8(xv, buf->pw, buf->y.view(), buf->ws, plan, *executor, &call_info)
               : linear_fp32(xv, wv, buf->y.view(), plan, *executor, &call_info);
+      if(evidence != nullptr &&
+         row.executor == ExecutorKind::kSpawn) {
+          capture_spawn_placement(
+              evidence,
+              SampleKind::kSequence,
+              static_cast<std::int64_t>(r),
+              plan.active_p,
+              st,
+              *executor
+          );
+      }
+
       last_info = call_info;
       have_exec_info = true;
       total_threads_created += static_cast<std::int64_t>(call_info.exec.threads_created);
@@ -283,10 +418,15 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
   // Q9 (buffers) + Q10: restore caller affinity and read back.
   // Keep restore_st separate so a Q10 affinity restore failure is never masked by an earlier error
   // (Runner W1 must always observe kAffinityRestoreFailed and abort the session).
+  const bool caller_was_acquired = placement.acquired();
   const Status restore_st = cleanup.finish();
 
   const std::int64_t t1 = now_ns();
   CPULP_TRACE("timer_end");
+
+  if(evidence != nullptr && caller_was_acquired) {
+      evidence->release_status = restore_st;
+  }
 
   const bool seq_ok = first.ok() && restore_st.ok();
 
@@ -310,7 +450,6 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
   }
   if (w8 && have_scale_w) {
     seq_rec.scale_w = hexfloat(scale_w_val);
-    seq_rec.wq_hash = wq_hash_str;
   }
   if (have_seq_checksum) {
     seq_rec.checksum = hex64(seq_checksum);
@@ -328,9 +467,13 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
   bool have_replay_checksum = false;
   OperatorCallInfo replay_info{};
   float replay_scale_w = 0.0f;
+  std::string replay_wq_hash;
+
   const ReplayOutcome replay =
       run_untimed_replay(row, session, inputs, have_seq_checksum, seq_checksum, &replay_checksum,
-                         &have_replay_checksum, &replay_info, &replay_scale_w);
+                         &have_replay_checksum, &replay_info,
+                         &replay_scale_w, &replay_wq_hash,
+                         evidence);
   const bool replay_ok = replay.first.ok() && replay.restore.ok();
   const Status replay_return = !replay.restore.ok() ? replay.restore : replay.first;
 
@@ -350,7 +493,7 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
   if (w8) {
     rep_rec.scale_x = hexfloat(replay_info.scale_x);
     rep_rec.scale_w = hexfloat(replay_scale_w);
-    rep_rec.wq_hash = wq_hash_str;
+    rep_rec.wq_hash = replay_wq_hash;
   }
   if (have_replay_checksum) {
     rep_rec.checksum = hex64(replay_checksum);
@@ -358,16 +501,60 @@ Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
   rep_rec.correctness = replay_ok ? Correctness::kPass : Correctness::kFail;
   apply_error_with_restore(&rep_rec, replay.first, replay.restore);
 
-  if (replay_ok) {
-    seq_rec.correctness = Correctness::kPass;
+  Status sequence_identity_st{};
+
+  if(replay_ok && w8) {
+      CPULP_TRACE("sequence_reference_wq_hash");
+
+      // Expected identity from the independent reference.
+      // This is NOT a direct hash of the released timed Wq buffer.
+      seq_rec.wq_hash = hex64(
+          fnv1a64_bytes(
+              inputs.ref.wq.data(),
+              inputs.ref.wq.size() * sizeof(std::int8_t)
+          )
+      );
+
+      if(seq_rec.wq_hash != rep_rec.wq_hash) {
+          sequence_identity_st = Status{
+              ErrorCode::kValidationFailed,
+              0,
+              "sequence.wq_hash_mismatch"
+          };
+      } else if(
+          seq_rec.scale_x != rep_rec.scale_x ||
+          seq_rec.scale_w != rep_rec.scale_w
+      ) {
+          sequence_identity_st = Status{
+              ErrorCode::kValidationFailed,
+              0,
+              "sequence.scale_mismatch"
+          };
+      }
+  }
+
+  if(replay_ok && sequence_identity_st.ok()) {
+      seq_rec.correctness = Correctness::kPass;
   } else {
-    seq_rec.correctness = Correctness::kFail;
-    apply_error_with_restore(&seq_rec, replay.first, replay.restore);
+      seq_rec.correctness = Correctness::kFail;
+
+      if(replay_ok) {
+          apply_error_with_restore(
+              &seq_rec, sequence_identity_st, Status{}
+          );
+      } else {
+          apply_error_with_restore(
+              &seq_rec, replay.first, replay.restore
+          );
+      }
   }
 
   out->push_back(seq_rec);
   out->push_back(rep_rec);
-  return replay_return;
+
+  return replay_return.ok()
+      ? sequence_identity_st
+      : replay_return;
 }
 
 }  // namespace cpulp::bench

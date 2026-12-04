@@ -439,7 +439,11 @@ void verify_sequence_trace(std::size_t r_calls, const std::vector<int>& allowed,
   recorder.reset();
 
   std::vector<SampleRecord> out;
-  st = run_sequence_cell(row, session, inputs, 0, 0, &out);
+  PlacementEvidence evidence{};
+
+  st = run_sequence_cell(
+      row, session, inputs, 0, 0, &out, &evidence
+  );
   CPULP_REQUIRE_IMPLEMENTED(st);
   CPULP_CHECK_OK(st);
   CPULP_CHECK(out.size() == 2);
@@ -493,6 +497,205 @@ void verify_sequence_trace(std::size_t r_calls, const std::vector<int>& allowed,
   CPULP_CHECK(idx_stop_end < idx_release);
   CPULP_CHECK(idx_release < idx_aff_restore);
   CPULP_CHECK(idx_aff_restore < idx_timer_end);
+
+  // F04/F05: both provenance hashes must be untimed.
+  const long idx_replay_hash = find_event_from(
+      all_events, "sequence_replay_wq_hash", 0
+  );
+
+  const long idx_reference_hash = find_event_from(
+      all_events, "sequence_reference_wq_hash", 0
+  );
+
+  CPULP_CHECK(idx_replay_hash > t_end);
+  CPULP_CHECK(idx_reference_hash > t_end);
+
+  CPULP_CHECK(
+      find_event_from(
+          seq_events, "sequence_replay_wq_hash", 0
+      ) < 0
+  );
+
+  CPULP_CHECK(
+      find_event_from(
+          seq_events, "sequence_reference_wq_hash", 0
+      ) < 0
+  );
+
+  if(out.size() == 2) {
+      const auto expected_wq_hash = hex64(
+          fnv1a64_bytes(
+              inputs.ref.wq.data(),
+              inputs.ref.wq.size() * sizeof(std::int8_t)
+          )
+      );
+
+      CPULP_CHECK(out[0].status == RecordStatus::kValid);
+      CPULP_CHECK(out[1].status == RecordStatus::kValid);
+
+      CPULP_CHECK(out[0].wq_hash == expected_wq_hash);
+      CPULP_CHECK(out[1].wq_hash == expected_wq_hash);
+
+      CPULP_CHECK(!out[0].checksum.empty());
+      CPULP_CHECK(out[0].checksum == out[1].checksum);
+
+      CPULP_CHECK(out[0].scale_x == out[1].scale_x);
+      CPULP_CHECK(out[0].scale_w == out[1].scale_w);
+  }
+
+  // F03 negative control:
+  // Change only the independent reference Xq.
+  // The actual X, W and expected Y remain unchanged.
+  CPULP_CHECK(!inputs.ref.xq.empty());
+
+  if(!inputs.ref.xq.empty()) {
+      const std::int8_t saved = inputs.ref.xq[0];
+
+      inputs.ref.xq[0] = saved == 0 ? 1 : 0;
+
+      recorder.reset();
+      out.clear();
+
+      st = run_sequence_cell(
+          row, session, inputs, 1, 1, &out
+      );
+
+      inputs.ref.xq[0] = saved;
+
+      CPULP_EXPECT_CODE(st, ErrorCode::kValidationFailed);
+      CPULP_CHECK(out.size() == 2);
+
+      if(out.size() == 2) {
+          CPULP_CHECK(out[0].status == RecordStatus::kInvalid);
+          CPULP_CHECK(out[1].status == RecordStatus::kInvalid);
+
+          CPULP_CHECK(out[1].correctness == Correctness::kFail);
+          CPULP_CHECK(out[1].checksum.empty());
+
+          CPULP_CHECK(
+              out[1].error_site.find("xq") != std::string::npos
+          );
+      }
+  }
+
+  // F06: actual Pool caller and worker placement.
+  CPULP_CHECK(evidence.acquire_status.has_value());
+
+  if(evidence.acquire_status.has_value()) {
+      CPULP_CHECK_OK(*evidence.acquire_status);
+  }
+
+  CPULP_CHECK(evidence.original_allowed.has_value());
+  CPULP_CHECK(evidence.caller_requested_cpu == cpu_map.cpu[0]);
+  CPULP_CHECK(evidence.caller_observed_cpu == cpu_map.cpu[0]);
+
+  CPULP_CHECK(evidence.start_status.has_value());
+
+  if(evidence.start_status.has_value()) {
+      CPULP_CHECK_OK(*evidence.start_status);
+  }
+
+  CPULP_CHECK(evidence.start_report.has_value());
+
+  if(evidence.start_report.has_value()) {
+      const auto& report = *evidence.start_report;
+
+      CPULP_CHECK(report.workers == p - 1);
+
+      for(std::size_t worker = 1; worker < p; ++worker) {
+          CPULP_CHECK(
+              report.worker_requested_cpu[worker]
+                  == cpu_map.cpu[worker]
+          );
+
+          CPULP_CHECK(
+              report.worker_observed_cpu[worker]
+                  == cpu_map.cpu[worker]
+          );
+      }
+  }
+
+  CPULP_CHECK(evidence.release_status.has_value());
+
+  if(evidence.release_status.has_value()) {
+      CPULP_CHECK_OK(*evidence.release_status);
+  }
+
+  CPULP_CHECK(evidence.spawn_calls.empty());
+
+  // F06: each Spawn call gets its own report.
+  // The same trace helper exercises R=1 and R=3.
+  row.executor = ExecutorKind::kSpawn;
+
+  PlacementEvidence spawn_evidence{};
+
+  recorder.reset();
+  out.clear();
+
+  st = run_sequence_cell(
+      row, session, inputs, 2, 2, &out, &spawn_evidence
+  );
+
+  CPULP_REQUIRE_IMPLEMENTED(st);
+  CPULP_CHECK_OK(st);
+  CPULP_CHECK(out.size() == 2);
+
+  CPULP_CHECK(
+      spawn_evidence.spawn_calls.size() == r_calls + 1
+  );
+
+  CPULP_CHECK(
+      spawn_evidence.caller_observed_cpu == cpu_map.cpu[0]
+  );
+
+  for(std::size_t j = 0;
+      j < spawn_evidence.spawn_calls.size(); ++j) {
+
+      const auto& snapshot = spawn_evidence.spawn_calls[j];
+
+      const bool is_replay = j == r_calls;
+
+      CPULP_CHECK(
+          snapshot.sample_kind ==
+              (is_replay
+                  ? SampleKind::kSequenceReplay
+                  : SampleKind::kSequence)
+      );
+
+      CPULP_CHECK(
+          snapshot.sample_index ==
+              (is_replay ? 0 : static_cast<std::int64_t>(j))
+      );
+
+      CPULP_CHECK_OK(snapshot.status);
+      CPULP_CHECK(snapshot.active_p == p);
+      CPULP_CHECK(snapshot.report.has_value());
+
+      if(snapshot.report.has_value()) {
+          const auto& report = *snapshot.report;
+
+          CPULP_CHECK(report.workers == p - 1);
+
+          for(std::size_t worker = 1; worker < p; ++worker) {
+              CPULP_CHECK(
+                  report.worker_requested_cpu[worker]
+                      == cpu_map.cpu[worker]
+              );
+
+              CPULP_CHECK(
+                  report.worker_observed_cpu[worker]
+                      == cpu_map.cpu[worker]
+              );
+          }
+      }
+  }
+
+  CPULP_CHECK(spawn_evidence.release_status.has_value());
+
+  if(spawn_evidence.release_status.has_value()) {
+      CPULP_CHECK_OK(*spawn_evidence.release_status);
+  }
+
 }
 
 }  // namespace
