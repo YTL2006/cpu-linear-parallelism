@@ -984,6 +984,193 @@ def campaign01(c):
         "main/E2a quantized weight hash matches"
     )
 
+    # F06: actual end-to-end E2a placement evidence.
+    placement_path = os.path.join(
+        mix_dir, "placement", e2a_sid + ".jsonl"
+    )
+
+    with open(placement_path, encoding="utf-8") as f:
+        placement_rows = [
+            json.loads(line)
+            for line in f
+            if line.strip()
+        ]
+
+    expected_sequences = sum(
+        int(r["timed"]) for r in plan_rows(E2A)
+    )
+
+    c.check(
+        expected_sequences == 54,
+        "E2a plan contains 54 measured sequences"
+    )
+
+    c.check(
+        len(placement_rows) == expected_sequences,
+        "one placement record per E2a sequence"
+    )
+
+    sequence_by_key = {
+        (r["config_id"], int(r["execution_order"])): r
+        for r in seq_rows
+    }
+
+    placement_keys = [
+        (r["config_id"], r["execution_order"])
+        for r in placement_rows
+    ]
+
+    c.check(
+        len(sequence_by_key) == expected_sequences
+        and len(set(placement_keys)) == len(placement_keys)
+        and set(placement_keys) == set(sequence_by_key),
+        "E2a placement and raw sequence identities match exactly"
+    )
+
+    cpus = [
+        int(cpu)
+        for cpu in default_cpu_map().split(",")
+    ]
+
+    def status_ok(st):
+        return (
+            isinstance(st, dict)
+            and st.get("error_code") == "ok"
+        )
+
+    for record in placement_rows:
+        key = (
+            record["config_id"],
+            record["execution_order"]
+        )
+
+        row = sequence_by_key.get(key)
+
+        c.check(
+            row is not None,
+            "placement matches a measured sequence"
+        )
+
+        if row is None:
+            continue
+
+        cid = row["config_id"]
+        executor = row["executor"]
+        requested_p = int(row["requested_p"])
+        active_p = int(row["active_p"])
+        sequence_r = int(row["sequence_r"])
+
+        c.check(
+            record["schema_version"] == "placement_v1"
+            and record["session_id"] == e2a_sid
+            and record["scope"] == "sequence_total_v1"
+            and record["executor"] == executor
+            and record["requested_p"] == requested_p,
+            cid + ": placement metadata matches raw row"
+        )
+
+        caller = record["caller"]
+
+        c.check(
+            caller["requested_cpu"] == cpus[0]
+            and caller["observed_cpu"] == cpus[0]
+            and cpus[0] in (caller["original_allowed"] or [])
+            and status_ok(caller["acquire_status"])
+            and status_ok(caller["release_status"]),
+            cid + ": caller affinity acquired and restored"
+        )
+
+        c.check(
+            status_ok(record["executor_start_status"]),
+            cid + ": executor started successfully"
+        )
+
+        def verify_report(report, workers, label):
+            c.check(
+                isinstance(report, dict),
+                label + ": report exists"
+            )
+
+            if not isinstance(report, dict):
+                return
+
+            entries = report["entries"]
+
+            c.check(
+                report["workers"] == workers
+                and len(entries) == workers,
+                label + ": correct worker count"
+            )
+
+            for worker, entry in enumerate(entries, 1):
+                c.check(
+                    worker < len(cpus)
+                    and entry["participant"] == worker
+                    and entry["requested_cpu"] == cpus[worker]
+                    and entry["observed_cpu"] == cpus[worker],
+                    label + ": worker CPU placement verified"
+                )
+
+        snapshots = record["spawn_calls"]
+
+        if executor == "pool":
+            verify_report(
+                record["start_report"],
+                requested_p - 1,
+                cid + " pool start"
+            )
+
+            c.check(
+                not snapshots,
+                cid + ": no unnecessary Spawn reports"
+            )
+
+        elif executor == "spawn":
+            verify_report(
+                record["start_report"],
+                0,
+                cid + " spawn start"
+            )
+
+            c.check(
+                len(snapshots) == sequence_r + 1,
+                cid + ": R timed Spawn reports plus replay"
+            )
+
+            for j, snapshot in enumerate(snapshots):
+                replay = j == sequence_r
+
+                c.check(
+                    snapshot["sample_kind"] == (
+                        "sequence_replay"
+                        if replay else "sequence"
+                    )
+                    and snapshot["sample_index"] == (
+                        0 if replay else j
+                    )
+                    and snapshot["active_p"] == active_p
+                    and status_ok(snapshot["status"]),
+                    cid + ": Spawn call identity and status"
+                )
+
+                verify_report(
+                    snapshot["report"],
+                    active_p - 1,
+                    cid + " spawn call " + str(j)
+                )
+
+        elif executor == "direct":
+            verify_report(
+                record["start_report"],
+                0,
+                cid + " direct start"
+            )
+
+            c.check(
+                not snapshots,
+                cid + ": Direct has no Spawn reports"
+            )
+
     # Reject corrupted retained order on resume.
     retained_order = os.path.join(mix_dir, "order.tsv")
 

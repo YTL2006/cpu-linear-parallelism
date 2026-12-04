@@ -502,7 +502,8 @@ int run(int argc, char** argv) {
                     inputs,
                     call.sequence_index,
                     call.execution_order,
-                    &pending)
+                    &pending,
+                    &evidence)
               : cb::run_config(
                     row,
                     s,
@@ -511,16 +512,14 @@ int run(int argc, char** argv) {
                     &pending,
                     &evidence);
 
-      cpulp::Status placement_st{};
-
-      if (!is_sequence) {
-        placement_st = cb::write_placement(
-            placement_file.get(),
-            row,
-            s,
-            call.execution_order,
-            evidence);
-      }
+      // Both main-matrix configurations and E2a sequences
+      // emit placement evidence outside their timed intervals.
+      const cpulp::Status placement_st = cb::write_placement(
+          placement_file.get(),
+          row,
+          s,
+          call.execution_order,
+          evidence);
 
       bool restore_failed = cs.code == cpulp::ErrorCode::kAffinityRestoreFailed;
 
