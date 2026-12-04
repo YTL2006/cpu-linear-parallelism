@@ -326,10 +326,50 @@ def formal03(c):
         cdir = os.path.join(s.art, "campaigns", "c3")
         ids = {cmd[cmd.index("--formal-authorization") + 1] for cmd in cmds}
         c.check(len(cmds) == 3 and len(ids) == 1, "one authorization id passed to all 3 sessions")
+        routed = {
+            cmd[cmd.index("--block") + 1]:
+                cmd[cmd.index("--replicate-id") + 1]
+            for cmd in cmds
+        }
+
+        c.check(
+            routed == {
+                "q-m8": "r1",
+                "up-m1": "r1",
+                "e2a": "b1",
+            },
+            "formal routing uses r1 for main and b1 for E2a"
+        )
+
+        launched_sessions = {
+            cmd[cmd.index("--session-id") + 1]
+            for cmd in cmds
+        }
+
+        c.check(
+            launched_sessions == {
+                "c3-r1-q-m8",
+                "c3-r1-up-m1",
+                "c3-b1-e2a",
+            },
+            "formal session IDs match routed replicate IDs"
+        )
+
         aid = ids.pop()
         with open(os.path.join(cdir, "authorizations", aid + ".json")) as f:
             auth = json.load(f)
         c.check(auth["preflight"] == "PASS" and auth["binary_sha256"] == sha256_file(s.bench()), "authorization record PASS")
+        c.check(
+            set(auth.get("session_ids", []))
+                == launched_sessions,
+            "authorization covers exactly the launched sessions"
+        )
+
+        c.check(
+            auth.get("replicate_by_block") == routed,
+            "authorization records actual replicate routing"
+        )
+
         copy = os.path.join(cdir, "order.tsv")
         c.check(all(cmd[cmd.index("--order") + 1] == copy for cmd in cmds) and sha256_file(copy) == sha256_file(p["order"]),
                 "sessions use the campaign's own order copy")
@@ -372,18 +412,25 @@ def import01(c):
     bsha, psha, esha, osha = "b" * 64, sha256_file(MAIN), sha256_file(E2A), "0" * 64
 
     def make(name, mode="formal", man_mode="formal", auth=None, aid="A1", bin_sha=bsha, sessions=("s1",),
-             man_status="complete", exit_code=0, rows=None, index_files=("raw", "manifests")):
+             man_status="complete", exit_code=0, rows=None, index_files=("raw", "manifests", "placement")):
         """One complete, valid formal session per entry of `sessions` unless a parameter breaks it."""
         d = os.path.join(art, "campaigns", name)
         os.makedirs(os.path.join(d, "manifests"))
         os.makedirs(os.path.join(d, "raw"))
+        os.makedirs(os.path.join(d, "placement"))
         with open(os.path.join(d, "campaign.json"), "w") as f:
             json.dump({"campaign_id": name, "mode": mode, "binary_sha256": bsha, "plan_sha256": psha,
                        "e2a_plan_sha256": esha, "order_sha256": osha}, f)
         if auth is not None:
             os.makedirs(os.path.join(d, "authorizations"))
             with open(os.path.join(d, "authorizations", aid + ".json"), "w") as f:
-                json.dump(dict({"preflight": "PASS", "campaign_id": name, "binary_sha256": bsha}, **auth), f)
+                json.dump(dict({
+                    "preflight": "PASS",
+                    "campaign_id": name,
+                    "binary_sha256": bsha,
+                    "formal_authorization_id": aid,
+                    "session_ids": list(sessions),
+                }, **auth), f)
         status = {0: "complete", 77: "not_run", 1: "invalid"}[exit_code]
         index = []
         for sid in sessions:
@@ -394,7 +441,15 @@ def import01(c):
             base = dict(mode=man_mode, campaign_id=name, session_id=sid, binary_sha256=bin_sha)
             data = rows(base) if rows else [pc.raw_row(**base), pc.raw_row(sample_index="1", **base)]
             pc.write_csv(os.path.join(d, "raw", sid + ".csv"), data)
-            for sub, ext in (("raw", ".csv"), ("manifests", ".json")):
+            # Synthetic importer fixture, not actual placement evidence.
+            with open(os.path.join(d, "placement", sid + ".jsonl"), "w") as f:
+                f.write("{}\\n")
+
+            for sub, ext in (
+                ("raw", ".csv"),
+                ("manifests", ".json"),
+                ("placement", ".jsonl"),
+            ):
                 if sub in index_files:
                     rel = "%s/%s%s" % (sub, sid, ext)
                     index.append({"session_id": sid, "path": rel, "sha256": sha256_file(os.path.join(d, rel)),
@@ -428,11 +483,41 @@ def import01(c):
     c.check(rc == 1 and "session_status='not_run'" in out and "exit_code=77" in out, "formal not_run session (exit 77): refused")
     rc, out = imp(make("noman", auth={}, index_files=("raw",)))
     c.check(rc == 1 and "needs exactly one" in out, "raw without its manifest in the index: refused")
+    rc, out = imp(make(
+        "noplacement", auth={},
+        index_files=("raw", "manifests")
+    ))
+
+    c.check(
+        rc == 1 and "needs exactly one" in out,
+        "formal session without indexed placement artifact: refused"
+    )
+
     # L1 negatives (authorization), each on an otherwise complete session.
     rc, out = imp(make("noauth"))
     c.check(rc == 1 and "without a campaign authorization record" in out, "formal session without authorization: refused")
     rc, out = imp(make("failauth", auth={"preflight": "FAIL"}))
     c.check(rc == 1 and "is not a PASS record" in out, "authorization not PASS: refused")
+    rc, out = imp(make(
+        "wrongscope",
+        auth={"session_ids": ["another-session"]}
+    ))
+
+    c.check(
+        rc == 1 and "session not covered by authorization" in out,
+        "authorization for another session is refused"
+    )
+
+    rc, out = imp(make(
+        "wrongaid",
+        auth={"formal_authorization_id": "another-auth"}
+    ))
+
+    c.check(
+        rc == 1 and "authorization ID does not match" in out,
+        "authorization record ID mismatch is refused"
+    )
+
     rc, out = imp(make("wrongbin", auth={}, bin_sha="c" * 64))
     c.check(rc == 1 and "binary_sha256 differs" in out, "manifest binary != campaign binary: refused")
     rc, out = imp(make("mixed", mode="pilot"))
@@ -597,6 +682,20 @@ def campaign01(c):
 
     c1_dir = os.path.join(art, "pilot", "c1")
 
+    with open(os.path.join(c1_dir, "campaign.json")) as f:
+        seed_manifest = json.load(f)
+
+    c.check(
+        seed_manifest.get("bootstrap_seed") == 42,
+        "campaign records bootstrap seed"
+    )
+
+    c.check(
+        seed_manifest.get("input_seed_scheme") == "cpulp-input-v2",
+        "campaign records input seed derivation scheme"
+    )
+
+
     check_complete_session(
         c, c1_dir, "c1-r1-q-m8"
     )
@@ -612,6 +711,117 @@ def campaign01(c):
     check_complete_session(
         c, c1_dir, "c1-r1-up-m1"
     )
+
+    # F10: a real pilot now carries platform and CPU-map identity.
+    import run_campaign
+
+    with open(os.path.join(c1_dir, "campaign.json")) as f:
+        campaign_manifest = json.load(f)
+
+    sid = "c1-r1-q-m8"
+
+    with open(os.path.join(c1_dir, "manifests", sid + ".json")) as f:
+        session_manifest = json.load(f)
+
+    platform = session_manifest.get("platform") or {}
+
+    c.check(
+        bool(platform.get("platform_id"))
+        and platform["platform_id"] ==
+            campaign_manifest.get("platform_id"),
+        "pilot platform identity is recorded and consistent"
+    )
+
+    c.check(
+        platform.get("platform_id") ==
+            capture_platform.platform_id_of(platform),
+        "pilot platform identity can be recomputed"
+    )
+
+    map_id = run_campaign.cpu_map_identity(default_cpu_map())
+
+    c.check(
+        session_manifest["placement"]["cpu_map_id"] == map_id,
+        "manifest contains deterministic CPU map ID"
+    )
+
+    with open(os.path.join(c1_dir, "raw", sid + ".csv"), newline="") as f:
+        raw = list(csv.DictReader(f))
+
+    c.check(
+        bool(raw) and all(r["cpu_map_id"] == map_id for r in raw),
+        "raw rows and manifest share CPU map ID"
+    )
+
+    c.check(
+        run_campaign.cpu_map_identity("0,1") !=
+            run_campaign.cpu_map_identity("1,0"),
+        "CPU map ID preserves participant order"
+    )
+
+    # F07: existing targets cannot be launched or re-indexed.
+    idx_path = os.path.join(c1_dir, "artifact_index.jsonl")
+
+    with open(idx_path, "rb") as f:
+        index_before = f.read()
+
+    for blocks in (
+        "q-m8",
+        "up-m8,q-m8",
+        "up-m8,up-m8",
+    ):
+        rc, out = campaign(c, art, "c1", blocks=blocks)
+
+        c.check(
+            rc == 2,
+            "duplicate/existing target rejected: " + blocks
+        )
+
+    with open(idx_path, "rb") as f:
+        c.check(
+            f.read() == index_before,
+            "rejected launches leave artifact index unchanged"
+        )
+
+    c.check(
+        not os.path.exists(
+            os.path.join(c1_dir, "raw", "c1-r1-up-m8.csv")
+        ),
+        "mixed new/existing invocation launches no earlier new session"
+    )
+
+    # An unindexed partial artifact also blocks resume.
+    orphan = os.path.join(c1_dir, "raw", "c1-r1-up-m8.csv")
+
+    with open(orphan, "x") as f:
+        f.write("partial artifact")
+
+    rc, out = campaign(c, art, "c1", blocks="up-m8")
+
+    c.check(
+        rc == 2 and "already exists" in out,
+        "unindexed partial session is rejected"
+    )
+
+    # Remove only the test's own intentionally created fixture.
+    os.unlink(orphan)
+
+    # Another invocation owns the lock.
+    import fcntl
+
+    lock_path = os.path.join(
+        art, ".campaign-locks", "pilot-c1.lock"
+    )
+
+    with open(lock_path, "a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+
+        rc, out = campaign(c, art, "c1", blocks="up-m8")
+
+        c.check(
+            rc == 2 and "already running" in out,
+            "concurrent campaign invocation is rejected"
+        )
 
     entries = index_entries(art, "c1")
 
@@ -633,6 +843,24 @@ def campaign01(c):
     n_before = files_under(os.path.join(art, "pilot", "c1"))
     rc, out = campaign(c, art, "c1", blocks="up-m8", seed="2")
     c.check(rc == 2 and "identity changed: input_seed" in out, "changed input seed rejected")
+
+    rc, out = campaign(
+        c, art, "c1", "--bootstrap-seed", "43",
+        blocks="up-m8"
+    )
+
+    c.check(
+        rc == 2 and "identity changed: bootstrap_seed" in out,
+        "changed bootstrap seed rejected"
+    )
+
+    for bad_seed in ("-1", "abc", "1.5", "18446744073709551616"):
+        rc, out = campaign(
+            c, art, "c1", blocks="up-m8", seed=bad_seed
+        )
+
+        c.check(rc == 2, "invalid uint64 input seed rejected: " + bad_seed)
+
     changed_map = ",".join(default_cpu_map().split(",")[:-1])
     rc, out = campaign(c, art, "c1", blocks="up-m8", cpu_map=changed_map)
     c.check(rc == 2 and "identity changed: cpu_map" in out, "changed CPU map rejected")
@@ -673,24 +901,113 @@ def campaign01(c):
     with open(os.path.join(art, "pilot", "e2", "manifests", "e2-b1-e2a.json")) as f:
         man = json.load(f)
     c.check(man["contracts"]["matrix_sha256"] == e2a_sha, "manifest matrix_sha256 == E2a TSV hash")
-    rc, out = campaign(c, art, "mix", blocks="q-m8,e2a")
+    # Real ordered pilot: main r1 and E2a b1.
+    mixed_order = write_order(c, art)
+
+    rc, out = campaign(
+        c, art, "mix",
+        "--order", mixed_order,
+        "--order-seed", "12345",
+        blocks="q-m1,e2a"
+    )
+
     c.check(
         rc == 0,
-        "mixed main and E2a campaign completes (%d)" % rc
+        "real ordered main/E2a campaign completes (%d: %s)"
+        % (rc, out[-300:])
     )
 
     mix_dir = os.path.join(art, "pilot", "mix")
 
-    check_complete_session(
-        c, mix_dir, "mix-r1-q-m8"
+    main_sid = "mix-r1-q-m1"
+    e2a_sid = "mix-b1-e2a"
+
+    check_complete_session(c, mix_dir, main_sid)
+    check_complete_session(c, mix_dir, e2a_sid)
+
+    ents = {
+        e["session_id"]: e["plan_sha256"]
+        for e in index_entries(art, "mix")
+    }
+
+    c.check(
+        ents.get(main_sid) == sha256_file(MAIN)
+        and ents.get(e2a_sid) == e2a_sha,
+        "mixed blocks use the correct plan and replicate"
     )
 
-    check_complete_session(
-        c, mix_dir, "mix-r1-e2a"
+    def measured_rows(sid, kind):
+        path = os.path.join(
+            mix_dir, "raw", sid + ".csv"
+        )
+
+        with open(path, newline="") as f:
+            return [
+                r for r in csv.DictReader(f)
+                if r["sample_kind"] == kind
+                and r["status"] == "valid"
+            ]
+
+    main_rows = measured_rows(main_sid, "timed")
+    seq_rows = measured_rows(e2a_sid, "sequence")
+
+    c.check(
+        bool(main_rows) and bool(seq_rows),
+        "matched input test contains real measured rows"
     )
-    ents = {e["session_id"]: e["plan_sha256"] for e in index_entries(art, "mix")}
-    c.check(ents.get("mix-r1-q-m8") == sha256_file(MAIN) and ents.get("mix-r1-e2a") == e2a_sha,
-            "mixed blocks: each session uses its own plan (%s)" % ents)
+
+    for field in ("input_seed", "x_hash", "w_hash"):
+        main_values = {r[field] for r in main_rows}
+        seq_values = {r[field] for r in seq_rows}
+
+        c.check(
+            len(main_values) == 1
+            and "" not in main_values
+            and main_values == seq_values,
+            "main/E2a matched input identity: " + field
+        )
+
+    main_wq = {
+        r["wq_hash"] for r in main_rows
+        if r["dtype"] == "w8a8"
+    }
+
+    seq_wq = {
+        r["wq_hash"] for r in seq_rows
+        if r["dtype"] == "w8a8"
+    }
+
+    c.check(
+        len(main_wq) == 1
+        and "" not in main_wq
+        and main_wq == seq_wq,
+        "main/E2a quantized weight hash matches"
+    )
+
+    # Reject corrupted retained order on resume.
+    retained_order = os.path.join(mix_dir, "order.tsv")
+
+    with open(retained_order, "rb") as f:
+        saved_order = f.read()
+
+    try:
+        with open(retained_order, "ab") as f:
+            f.write(b"corruption")
+
+        rc, out = campaign(
+            c, art, "mix",
+            "--order", mixed_order,
+            "--order-seed", "12345",
+            blocks="q-m8"
+        )
+
+        c.check(
+            rc == 2 and "order copy" in out,
+            "changed retained order rejected before launch"
+        )
+    finally:
+        with open(retained_order, "wb") as f:
+            f.write(saved_order)
 
 
 # ------------------------------------------------------------------ F04 order
@@ -1629,6 +1946,117 @@ def watchdog01(c):
         "Watchdog timeout fixture: checks_executed=%s"
         % checks
     )
+
+
+@case("SUPPORT-RAW-IO-01")
+def raw_io01(c):
+    """Real OS file-size failures, not synthetic success records."""
+    import resource
+    import signal
+
+    art = c.tmp("raw-io")
+    target = "q-m1-fp32-direct-none-p1-op"
+
+    lines = order_lines(MAIN)
+    selected = [
+        line for line in lines[1:]
+        if target in line.split("\t")
+    ]
+
+    c.check(
+        len(selected) == 1,
+        "single real benchmark configuration selected"
+    )
+
+    if len(selected) != 1:
+        return
+
+    plan = write_lines(
+        os.path.join(art, "small_plan.tsv"),
+        [lines[0]] + selected
+    )
+
+    def run_with_limit(name, limit=None):
+        out = os.path.join(art, name)
+        sid = name + "-r1-q-m1"
+
+        cmd = [
+            bench_path(c),
+            "--mode", "pilot",
+            "--campaign-id", name,
+        ] + session_args(
+            art, out, plan, "q-m1", sid, "r1"
+        )
+
+        def limit_files():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(
+                resource.RLIMIT_FSIZE,
+                (limit, limit)
+            )
+
+        proc = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            preexec_fn=limit_files if limit is not None else None,
+        )
+
+        return proc, out, sid
+
+    # Positive control: the exact same workload normally succeeds.
+    good, out, sid = run_with_limit("normal")
+
+    c.check(
+        good.returncode == 0,
+        "positive control succeeds: " + good.stdout[-300:]
+    )
+
+    check_complete_session(c, out, sid)
+
+    # Header write/flush failure.
+    bad_header, _, _ = run_with_limit("header-fail", 1)
+
+    c.check(
+        bad_header.returncode != 0
+        and "raw_writer.header" in bad_header.stdout,
+        "real CSV header I/O failure propagates"
+    )
+
+    # Header fits, but the full CSV does not.
+    bad_rows, out, sid = run_with_limit("rows-fail", 4096)
+
+    c.check(
+        bad_rows.returncode == 1,
+        "real CSV row I/O failure returns invalid exit status"
+    )
+
+    c.check(
+        "raw_writer.write" in bad_rows.stdout
+        or "raw_writer.flush" in bad_rows.stdout,
+        "failure occurred in raw row output"
+    )
+
+    manifest_path = os.path.join(
+        out, "manifests", sid + ".json"
+    )
+
+    c.check(
+        os.path.isfile(manifest_path),
+        "failed session retains diagnostic manifest"
+    )
+
+    if os.path.isfile(manifest_path):
+        with open(manifest_path) as f:
+            manifest = json.load(f)
+
+        c.check(
+            manifest.get("session_status") == "invalid"
+            and manifest.get("exit_code") == 1,
+            "I/O failure cannot be recorded as complete"
+        )
+
 
 if __name__ == "__main__":
     pc.SELF_REL = "tests/support/infra_cases.py"

@@ -17,6 +17,7 @@
 // Exit codes: 0 complete and valid; 1 invalid rows or runtime error; 2 usage / preflight
 // rejection (nothing written); 77 a NOT_IMPLEMENTED stub was reached (session not_run).
 #include <cerrno>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -128,9 +129,33 @@ struct SessionState {
 };
 SessionState g_state;
 
-void flush_pending() {
-  for (const cb::SampleRecord& r : *g_state.pending) (void)g_state.writer->write(r);
-  g_state.pending->clear();
+bool check_raw_io(const cpulp::Status& st) {
+    if(st.ok()) {
+        return true;
+    }
+
+    std::fprintf(
+        stderr,
+        "cpulp_bench: raw writer failed: %s (errno=%d)\n",
+        st.site != nullptr ? st.site : "unknown",
+        st.sys_errno
+    );
+
+    return false;
+}
+
+bool flush_pending() {
+    bool ok = true;
+
+    for(const cb::SampleRecord& r : *g_state.pending) {
+        if(!check_raw_io(g_state.writer->write(r))) {
+            ok = false;
+            break;
+        }
+    }
+
+    g_state.pending->clear();
+    return ok;
 }
 
 // One not_run / invalid row for a call that could not run. A sequence_total_v1 call is one
@@ -150,7 +175,7 @@ cb::SampleRecord unrun_call_record(const cb::BlockPlan& plan, const cb::PlannedC
 // Finalizes the session as not_run after a NOT_IMPLEMENTED stub: rows already produced are
 // kept, the current and remaining calls get not_run rows, then the manifest is written.
 // (src/ never names the not-implemented enumerator directly, 07 §5.1; the CSV string is used.)
-void finalize_not_run(const char* site, std::size_t from_call) {
+int finalize_not_run(const char* site, std::size_t from_call) {
   for (std::size_t i = from_call; i < g_state.plan->calls.size(); ++i) {
     cb::SampleRecord r = unrun_call_record(*g_state.plan, g_state.plan->calls[i], g_state.session,
                                            g_state.inputs, cpulp::Status{});
@@ -158,14 +183,25 @@ void finalize_not_run(const char* site, std::size_t from_call) {
     r.error_site = site != nullptr ? site : "";
     g_state.pending->push_back(r);
   }
-  flush_pending();
-  (void)g_state.writer->close();
+  const bool written = flush_pending();
+  const bool closed = check_raw_io(g_state.writer->close());
+  const bool io_ok = written && closed;
+
   g_state.manifest.session = g_state.session;
   g_state.manifest.end_utc = cb::utc_now_iso8601();
-  g_state.manifest.session_status = "not_run";
-  g_state.manifest.exit_code = cpulp::kExitNotImplemented;
-  (void)cb::write_manifest(g_state.manifest_path, g_state.manifest);
+  g_state.manifest.session_status = io_ok ? "not_run" : "invalid";
+  g_state.manifest.exit_code = io_ok
+      ? cpulp::kExitNotImplemented
+      : kExitInvalid;
+
   g_state.active = false;
+
+  if(!cb::write_manifest(g_state.manifest_path, g_state.manifest).ok()) {
+      std::fprintf(stderr, "cpulp_bench: cannot write manifest\n");
+      return kExitInvalid;
+  }
+
+  return g_state.manifest.exit_code;
 }
 
 void on_not_implemented(const char* what) noexcept {
@@ -178,7 +214,10 @@ void on_not_implemented(const char* what) noexcept {
       r.error_code = "not_implemented";
       r.error_site = what != nullptr ? what : "";
     }
-    finalize_not_run(what, g_state.current);
+    if(finalize_not_run(what, g_state.current) !=
+       cpulp::kExitNotImplemented) {
+        std::_Exit(kExitInvalid);
+    }
   } catch (...) {
     // Nothing else can be done; the process exits 77 right after this hook.
   }
@@ -281,7 +320,18 @@ int run(int argc, char** argv) {
   s.build_variant_id = args.get("--build-variant-id");
   s.binary_sha256 = self_sha;
   s.e0_group_id = args.get("--e0-group-id");
-  s.input_seed = std::strtoull(args.get("--input-seed", "0").c_str(), nullptr, 10);
+  const std::string seed_text = args.get("--input-seed", "0");
+  const char* seed_end = seed_text.data() + seed_text.size();
+
+  const auto seed_result = std::from_chars(
+      seed_text.data(), seed_end, s.input_seed, 10);
+
+  if(seed_result.ec != std::errc{} ||
+     seed_result.ptr != seed_end) {
+      std::fprintf(stderr,
+                   "cpulp_bench: REJECT invalid input seed\\n");
+      return kExitUsage;
+  }
   s.cpu_map_text = args.get("--cpu-map");
   s.cpu_map_id = args.get("--cpu-map-id");
 
@@ -360,9 +410,16 @@ int run(int argc, char** argv) {
   const std::string raw_path = out_dir + "/raw/" + s.session_id + ".csv";
   const std::string placement_path = out_dir + "/placement/" + s.session_id + ".jsonl";
   cb::RawWriter writer;
-  if (!writer.open(raw_path.c_str(), s).ok()) {
-    std::fprintf(stderr, "cpulp_bench: REJECT cannot create %s exclusively (exists?)\n", raw_path.c_str());
-    return kExitUsage;
+  const cpulp::Status raw_open = writer.open(raw_path.c_str(), s);
+
+  if(!raw_open.ok()) {
+      check_raw_io(raw_open);
+      std::fprintf(stderr, "cpulp_bench: REJECT cannot create %s exclusively (exists?)\n",
+                   raw_path.c_str());
+
+      return raw_open.code == cpulp::ErrorCode::kInvalidArgument
+          ? kExitUsage
+          : kExitInvalid;
   }
   std::unique_ptr<std::FILE, decltype(&std::fclose)> placement_file( std::fopen(placement_path.c_str(), "wx"), &std::fclose);
 
@@ -412,8 +469,7 @@ int run(int argc, char** argv) {
   }
   if (!st.ok()) {
     if (cb::is_not_implemented(st)) {
-      finalize_not_run(st.site, 0);
-      return cpulp::kExitNotImplemented;
+      return finalize_not_run(st.site, 0);
     }
     // Block-level failure (e.g. kNonFiniteInput, 03 §5): every configuration invalid, no timing.
     for (const cb::PlannedCall& call : plan.calls)
@@ -559,8 +615,7 @@ int run(int argc, char** argv) {
       if (cb::is_not_implemented(cs)) {
         if (pending.size() == g_state.first_pending_of_current)
           pending.push_back(unrun_call_record(plan, call, s, &inputs, cs));
-        finalize_not_run(cs.site, i + 1);
-        return cpulp::kExitNotImplemented;
+        return finalize_not_run(cs.site, i + 1);
       }
       if (!cs.ok()) any_invalid = true;
     }
@@ -603,8 +658,13 @@ int run(int argc, char** argv) {
       any_invalid = true;
     }
   }
-  flush_pending();
-  (void)writer.close();
+  if(!flush_pending()) {
+      any_invalid = true;
+  }
+
+  if(!check_raw_io(writer.close())) {
+      any_invalid = true;
+  }
 
   if (std::fclose(placement_file.release()) != 0) {
     std::fprintf(

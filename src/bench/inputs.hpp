@@ -16,9 +16,13 @@ struct SplitMix64 {
 // 04 §4: u = top 24 bits of the 64-bit output; x = (float)u * 2^-23 - 1.0f, in [-1, 1).
 float unit_from_u64(std::uint64_t bits) noexcept;
 
-// Sub-seed for one (family, M, stream) inside a session; stream is "X" or "W".
-// Starter-defined derivation (D-28 leaves it to the lead): splitmix(input_seed ^ fnv1a64(tag)).
-std::uint64_t derive_seed(std::uint64_t input_seed, const std::string& family, std::size_t m,
+// D-28: deterministic sub-seed for campaign, replicate, family, M and X/W stream.
+// E2a b1..b6 share input identity with main-matrix r1..r6 respectively.
+// Treatment parameters (dtype, executor, partition, P, scope) must not affect inputs.
+std::uint64_t derive_seed(std::uint64_t input_seed,
+                          const std::string& campaign_id,
+                          const std::string& replicate_id,
+                          const std::string& family, std::size_t m,
                           const char* stream);
 
 // Fills the logical elements of a row-major buffer with uniform [-1, 1) values.
