@@ -1,4 +1,4 @@
-"""RQ2 (E2 and E2a) analysis core."""
+"""RQ2 (E2 and E2a) analysis package."""
 
 from analysis.rq2.metrics import (
     DTYPES,
@@ -29,6 +29,18 @@ from analysis.rq2.metrics import (
     median,
     summarize_e2a_counterpart_pairing,
 )
+from analysis.rq2.pipeline import (
+    E2AnalysisReport,
+    E2CellContrast,
+    E2aAnalysisReport,
+    E2aBlockCellRecord,
+    E2aBlockCounterpartMatch,
+    E2aContrastSummary,
+    format_markdown_report,
+    report_to_dict,
+    run_e2_analysis,
+    run_e2a_analysis,
+)
 
 __all__ = [
     "DTYPES",
@@ -41,10 +53,16 @@ __all__ = [
     "MIN_VALID_TIMED_SAMPLES",
     "CounterpartEstimateResult",
     "CounterpartPairingSummary",
+    "E2AnalysisReport",
+    "E2CellContrast",
     "E2SessionEvaluation",
+    "E2aAnalysisReport",
+    "E2aBlockCellRecord",
+    "E2aBlockCounterpartMatch",
     "E2aBlockEvaluation",
     "E2aCellMedian",
     "E2aCellSample",
+    "E2aContrastSummary",
     "MainMatrixCounterpart",
     "PairedRatioResult",
     "RunIdentity",
@@ -55,7 +73,11 @@ __all__ = [
     "evaluate_e2a_block",
     "evaluate_e2a_counterpart_estimate",
     "expected_e2a_cell_ids",
+    "format_markdown_report",
     "geometric_mean",
     "median",
+    "report_to_dict",
+    "run_e2_analysis",
+    "run_e2a_analysis",
     "summarize_e2a_counterpart_pairing",
 ]

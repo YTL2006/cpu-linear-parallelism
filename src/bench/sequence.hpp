@@ -16,6 +16,8 @@ namespace cpulp::bench {
 
 Status run_sequence_cell(const ConfigRow& row, const SessionContext& session,
                          const BlockInputs& inputs, std::uint32_t sequence_index,
-                         std::int64_t execution_order, std::vector<SampleRecord>* out);
+                         std::int64_t execution_order,
+                         std::vector<SampleRecord>* out,
+                         PlacementEvidence* evidence = nullptr);
 
 }  // namespace cpulp::bench
