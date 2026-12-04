@@ -443,6 +443,12 @@ def run_locked(a, root, art):
         session = "%s-%s-%s" % (
             a.campaign_id, replicate, block
         )
+        # DF-09: classify the actual session launch time in UTC+8.
+        launch = datetime.datetime.now(
+            datetime.timezone(datetime.timedelta(hours=8))
+        )
+        window = ("night", "morning", "afternoon", "evening")[launch.hour // 6]
+
         cmd = [bench, "--mode", a.mode, "--artifacts-root", art, "--output-dir", out_dir,
                "--plan", plan, "--block", block, "--session-id", session, "--campaign-id", a.campaign_id,
                "--replicate-id", replicate, "--input-seed", str(a.input_seed), "--cpu-map", a.cpu_map,
@@ -450,9 +456,8 @@ def run_locked(a, root, art):
                "--binary-sha256", ident["binary_sha256"], "--build-info", os.path.join(a.build_dir, "build_info.json"),
                "--source-rev", str(build_info.get("source_rev")),
                "--build-variant-id", str(build_info.get("build_variant_id")),
-               # day_id from the actual local start date (04 §5.2); time windows are not yet defined
-               # (DF-09), so time_window_id stays empty and the manifest lists it as unknown.
-               "--day-id", datetime.datetime.now().strftime("%Y-%m-%d")]
+               "--day-id", launch.strftime("%Y-%m-%d"),
+               "--time-window-id", window]
         if order:
             cmd += ["--order", order]
         if a.order_seed:
