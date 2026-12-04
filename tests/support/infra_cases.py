@@ -1171,6 +1171,183 @@ def campaign01(c):
                 cid + ": Direct has no Spawn reports"
             )
 
+    # F12: numerical replay of a real measured q-m1 session.
+    import math
+    import struct
+
+    with open(os.path.join(mix_dir, "campaign.json")) as f:
+        replay_campaign = json.load(f)
+
+    replay_dir = os.path.join(
+        art, "numerical-replay-mix-r1-q-m1"
+    )
+
+    replay_args = [
+        "--mode", "diagnostic",
+        "--numerical-replay", "1",
+        "--campaign-id", replay_campaign["campaign_id"],
+        "--input-seed", str(replay_campaign["input_seed"]),
+        "--source-rev", replay_campaign["source_rev"],
+        "--build-variant-id", replay_campaign["build_variant_id"],
+        "--binary-sha256", replay_campaign["binary_sha256"],
+        "--cpu-map-id", main_rows[0]["cpu_map_id"],
+    ] + session_args(
+        art, replay_dir, MAIN,
+        "q-m1", main_sid, "r1"
+    )
+
+    # Numerical replay is never accepted in a measurement mode.
+    invalid_args = list(replay_args)
+    invalid_args[1] = "pilot"
+
+    rc, out = bench(c, *invalid_args)
+
+    c.check(
+        rc == 2 and not os.path.exists(replay_dir),
+        "pilot numerical replay rejected before writing files"
+    )
+
+    rc, out = bench(c, *replay_args)
+
+    c.check(
+        rc == 0 and "NUMERICAL_REPLAY_PASS" in out,
+        "real numerical replay succeeds: " + out[-300:]
+    )
+
+    evidence_path = os.path.join(
+        replay_dir, "numerical_evidence.json"
+    )
+
+    if rc == 0:
+        with open(evidence_path) as f:
+            evidence = json.load(f)
+
+        c.check(
+            evidence["schema_version"]
+                == "rq3_numerical_evidence_v1"
+            and evidence["mode"] == "diagnostic"
+            and evidence["validation"] == "pass"
+            and evidence["method"]
+                == "untimed_direct1_replay",
+            "numerical evidence metadata"
+        )
+
+        c.check(
+            evidence["source_session_id"] == main_sid
+            and evidence["campaign_id"]
+                == replay_campaign["campaign_id"]
+            and evidence["replicate_id"] == "r1"
+            and evidence["binary_sha256"]
+                == replay_campaign["binary_sha256"]
+            and evidence["plan_sha256"]
+                == replay_campaign["plan_sha256"],
+            "numerical replay campaign/build identity"
+        )
+
+        target = "q-m1-w8a8-direct-none-p1-op"
+
+        raw_path = os.path.join(
+            mix_dir, "raw", main_sid + ".csv"
+        )
+
+        with open(raw_path, newline="") as f:
+            validations = [
+                row for row in csv.DictReader(f)
+                if row["config_id"] == target
+                and row["sample_kind"] in (
+                    "validation_pre", "validation_post"
+                )
+                and row["status"] == "valid"
+                and row["correctness"] == "pass"
+            ]
+
+        c.check(
+            len(validations) == 2,
+            "source operator has successful pre/post validation"
+        )
+
+        for row in validations:
+            for field in (
+                "input_seed",
+                "x_hash",
+                "w_hash",
+                "wq_hash",
+                "scale_x",
+                "scale_w",
+            ):
+                c.check(
+                    evidence[field] == row[field],
+                    "replay matches measurement: " + field
+                )
+
+            c.check(
+                evidence["output_checksum"] == row["checksum"],
+                "replay output matches measured validation checksum"
+            )
+
+        y = [
+            float.fromhex(v)
+            for v in evidence["y_w8a8"]
+        ]
+
+        r = [
+            float.fromhex(v)
+            for v in evidence["r_fp64"]
+        ]
+
+        c.check(
+            len(y) == len(r) == evidence["count"] == 2048,
+            "only logical M*N output elements exported"
+        )
+
+        c.check(
+            all(math.isfinite(v) for v in y + r),
+            "numerical output and FP64 reference are finite"
+        )
+
+        def fnv1a(data):
+            h = 0xcbf29ce484222325
+
+            for byte in data:
+                h ^= byte
+                h = (h * 0x100000001b3) & ((1 << 64) - 1)
+
+            return f"{h:016x}"
+
+        output_bytes = b"".join(
+            struct.pack("<f", v) for v in y
+        )
+
+        reference_bytes = b"".join(
+            struct.pack("<d", v) for v in r
+        )
+
+        c.check(
+            fnv1a(output_bytes) == evidence["output_checksum"],
+            "Python independently verifies actual output checksum"
+        )
+
+        c.check(
+            fnv1a(reference_bytes) == evidence["reference_hash"],
+            "Python independently verifies FP64 reference hash"
+        )
+
+        c.check(
+            set(os.listdir(replay_dir))
+                == {"numerical_evidence.json"},
+            "diagnostic replay creates no timing artifacts"
+        )
+
+        before = sha256_file(evidence_path)
+
+        retry_rc, _ = bench(c, *replay_args)
+
+        c.check(
+            retry_rc != 0
+            and sha256_file(evidence_path) == before,
+            "existing numerical evidence is never overwritten"
+        )
+
     # Reject corrupted retained order on resume.
     retained_order = os.path.join(mix_dir, "order.tsv")
 

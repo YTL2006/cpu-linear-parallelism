@@ -32,6 +32,7 @@
 #include "bench/config_table.hpp"
 #include "bench/json_util.hpp"
 #include "bench/manifest.hpp"
+#include "bench/numerical_evidence.hpp"
 #include "bench/raw_writer.hpp"
 #include "bench/scopes.hpp"
 #include "bench/sequence.hpp"
@@ -71,7 +72,7 @@ const char* const kValueOptions[] = {
     "--source-rev", "--build-variant-id", "--binary-sha256", "--e0-group-id", "--e0-report",
     "--input-seed", "--cpu-map", "--cpu-map-id", "--build-info", "--platform-json", "--order-seed",
     "--e0-inject-nonfinite", "--e0-inject-affinity-restore",
-    "--formal-authorization"};
+    "--formal-authorization", "--numerical-replay"};
 // --dry-run-plan (no value, not allowed with formal): print the call list of the block and exit
 // 0 without creating any file or calling any WP function (M1-R1 F04 test seam).
 
@@ -89,6 +90,7 @@ void usage() {
                "         [--dry-run-plan]   (not formal; prints the call list, writes nothing)\n"
                "       formal is started by scripts/run_campaign.py only: it requires --order and the\n"
                "         --formal-authorization ID that run_campaign.py issues after its preflight\n"
+               "         [--numerical-replay 1]   (diagnostic only, untimed RQ3 evidence)\n"
                "       cpulp_bench --print-self-sha256 | --version\n");
 }
 
@@ -335,6 +337,44 @@ int run(int argc, char** argv) {
   s.cpu_map_text = args.get("--cpu-map");
   s.cpu_map_id = args.get("--cpu-map-id");
 
+  if(args.has("--numerical-replay")) {
+    if(
+        s.mode != cb::Mode::kDiagnostic ||
+        args.get("--numerical-replay") != "1" ||
+        args.dry_run_plan ||
+        args.has("--formal-authorization") ||
+        args.has("--order")
+    ) {
+        std::fprintf(
+            stderr,
+            "cpulp_bench: numerical replay requires diagnostic mode\n"
+        );
+
+        return kExitUsage;
+    }
+
+    for(const char* key : {
+        "--campaign-id",
+        "--replicate-id",
+        "--input-seed",
+        "--cpu-map",
+        "--cpu-map-id",
+        "--binary-sha256",
+        "--source-rev",
+        "--build-variant-id"
+    }) {
+        if(!args.has(key) || args.get(key).empty()) {
+            std::fprintf(
+                stderr,
+                "cpulp_bench: numerical replay requires %s\n",
+                key
+            );
+
+            return kExitUsage;
+        }
+    }
+  }
+
   // 4./5. Plan, order and formal argument checks — all before any file is created.
   const bool formal = s.mode == cb::Mode::kFormal;
   std::vector<std::string> reasons;
@@ -399,6 +439,53 @@ int run(int argc, char** argv) {
     return kExitOk;
   }
   const std::vector<cb::ConfigRow>& rows = plan.rows;
+
+  if(args.has("--numerical-replay")) {
+      cpulp::Status st = cpulp::parse_cpu_map(
+          s.cpu_map_text.c_str(), &s.cpu_map
+      );
+
+      if(!st.ok()) {
+          std::fprintf(
+              stderr,
+              "cpulp_bench: invalid replay CPU map\n"
+          );
+
+          return kExitUsage;
+      }
+
+      if(!cb::make_dirs(out_dir, &err)) {
+          std::fprintf(
+              stderr, "cpulp_bench: %s\n", err.c_str()
+          );
+
+          return kExitUsage;
+      }
+
+      st = cb::run_numerical_replay(
+          rows,
+          s,
+          plan_sha,
+          out_dir + "/numerical_evidence.json"
+      );
+
+      if(!st.ok()) {
+          std::fprintf(
+              stderr,
+              "cpulp_bench: numerical replay failed: %s (%s)\n",
+              cpulp::to_string(st.code),
+              st.site != nullptr ? st.site : "unknown"
+          );
+
+          return cb::is_not_implemented(st)
+              ? cpulp::kExitNotImplemented
+              : kExitInvalid;
+      }
+
+      std::printf("NUMERICAL_REPLAY_PASS\n");
+
+      return kExitOk;
+  }
 
   // 6. Output files (exclusive creation).
   for (const char* sub : {"raw", "manifests", "placement"}) {
