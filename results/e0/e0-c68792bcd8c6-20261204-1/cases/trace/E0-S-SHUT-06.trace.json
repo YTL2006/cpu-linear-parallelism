@@ -1,0 +1,15 @@
+{
+  "schema_version": "e0_case_result_v1",
+  "id": "E0-S-SHUT-06",
+  "variant": "trace",
+  "executable": "tests/runtime_stress_test",
+  "build_variant_id": "bv-93d41db00fffc37d",
+  "binary_sha256": "86c7d0d4c92ec32d96b56b84d2bdf95b456960de678171363f8b31690ef86755",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "result": "PASS",
+  "checks_executed": 34,
+  "reason": "",
+  "started_utc": "2026-12-04T12:59:54Z",
+  "finished_utc": "2026-12-04T12:59:54Z"
+}

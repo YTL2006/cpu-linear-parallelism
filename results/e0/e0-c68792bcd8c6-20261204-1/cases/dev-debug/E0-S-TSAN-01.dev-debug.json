@@ -1,0 +1,15 @@
+{
+  "schema_version": "e0_case_result_v1",
+  "id": "E0-S-TSAN-01",
+  "variant": "dev-debug",
+  "executable": "tests/tsan_test",
+  "build_variant_id": "bv-66bf249aa176e4b2",
+  "binary_sha256": "3a00808db6b45948de5d6ac69eb15284c6f67ce3b07267770f5991fdc0ead4e6",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "result": "PASS",
+  "checks_executed": 1606,
+  "reason": "",
+  "started_utc": "2026-12-04T12:41:27Z",
+  "finished_utc": "2026-12-04T12:41:27Z"
+}

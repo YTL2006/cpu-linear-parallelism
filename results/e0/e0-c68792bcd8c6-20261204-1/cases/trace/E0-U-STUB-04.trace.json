@@ -1,0 +1,15 @@
+{
+  "binary_sha256": "59e02a52b5950002daffda66cd98251a76470829694a421da681ba8658470b4e",
+  "build_variant_id": "bv-93d41db00fffc37d",
+  "checks_executed": 6,
+  "executable": "tests/support/py_cases.py",
+  "finished_utc": "2026-12-04T12:59:49Z",
+  "id": "E0-U-STUB-04",
+  "reason": "",
+  "result": "PASS",
+  "schema_version": "e0_case_result_v1",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "started_utc": "2026-12-04T12:59:49Z",
+  "variant": "trace"
+}

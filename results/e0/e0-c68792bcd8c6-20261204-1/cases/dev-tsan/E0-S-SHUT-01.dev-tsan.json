@@ -1,0 +1,15 @@
+{
+  "schema_version": "e0_case_result_v1",
+  "id": "E0-S-SHUT-01",
+  "variant": "dev-tsan",
+  "executable": "tests/runtime_stress_test",
+  "build_variant_id": "bv-ff435d7cf77c2e62",
+  "binary_sha256": "194ec1341a319a82eb37a0544f5b073719c8dd45e95b9646b6bc85047f9e1ca7",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "result": "PASS",
+  "checks_executed": 1508,
+  "reason": "",
+  "started_utc": "2026-12-04T12:48:23Z",
+  "finished_utc": "2026-12-04T12:48:23Z"
+}

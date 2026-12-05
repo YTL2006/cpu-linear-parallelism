@@ -1,0 +1,15 @@
+{
+  "schema_version": "e0_case_result_v1",
+  "id": "E0-I-SCOPE-04",
+  "variant": "release-avx2",
+  "executable": "tests/scope_test",
+  "build_variant_id": "bv-9c579288344b3253",
+  "binary_sha256": "fecdad3755cdd0ab63d34777ca75a3d81abf38425423f7f6ab77d12a1928cd7a",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "result": "NOT_RUN",
+  "checks_executed": 0,
+  "reason": "test not written: E0-I-SCOPE-04 requires CPULP_ENABLE_TRACE=ON (trace preset)",
+  "started_utc": "2026-12-04T13:02:05Z",
+  "finished_utc": "2026-12-04T13:02:05Z"
+}

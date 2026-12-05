@@ -1,0 +1,15 @@
+{
+  "schema_version": "e0_case_result_v1",
+  "id": "E0-U-SHA-01",
+  "variant": "trace",
+  "executable": "tests/sha256_test",
+  "build_variant_id": "bv-93d41db00fffc37d",
+  "binary_sha256": "bef781e84d160d034428553f58cd6fb5f80740cd766810c2549fe515039b963c",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "result": "PASS",
+  "checks_executed": 16,
+  "reason": "cpulp_bench sha256 02ed590032a0b8c30a9f3c9a193b8a45c839d01bcd85c80357065084ce1faf35",
+  "started_utc": "2026-12-04T12:59:47Z",
+  "finished_utc": "2026-12-04T12:59:48Z"
+}

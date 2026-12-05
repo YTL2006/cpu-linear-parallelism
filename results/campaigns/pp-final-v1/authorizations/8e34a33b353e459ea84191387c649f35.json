@@ -1,0 +1,48 @@
+{
+  "binary_sha256": "e8dcc0d81404b76817cd89b321863eebdda6ef8a2280336698a3b37e9073bbf9",
+  "blocks": [
+    "q-m1",
+    "q-m8",
+    "q-m128",
+    "up-m1",
+    "up-m8",
+    "up-m128",
+    "down-m1",
+    "down-m8",
+    "down-m128",
+    "e2a"
+  ],
+  "campaign_id": "pp-final-v1",
+  "checked_utc": "2026-12-05T07:13:15Z",
+  "e0_group_id": "e0-c68792bcd8c6-20261204-1",
+  "e0_report": "/home/meizz/cpulp-artifacts-formal/e0/e0-c68792bcd8c6-20261204-1/e0_report.json",
+  "e0_report_sha256": "1adc3e2fee6e234feb06f009807e0f549b22c87ad734603b390e9a991efae252",
+  "formal_authorization_id": "8e34a33b353e459ea84191387c649f35",
+  "notes": [],
+  "preflight": "PASS",
+  "replicate_by_block": {
+    "down-m1": "r3",
+    "down-m128": "r3",
+    "down-m8": "r3",
+    "e2a": "b3",
+    "q-m1": "r3",
+    "q-m128": "r3",
+    "q-m8": "r3",
+    "up-m1": "r3",
+    "up-m128": "r3",
+    "up-m8": "r3"
+  },
+  "replicate_id": "r3",
+  "session_ids": [
+    "pp-final-v1-r3-q-m1",
+    "pp-final-v1-r3-q-m8",
+    "pp-final-v1-r3-q-m128",
+    "pp-final-v1-r3-up-m1",
+    "pp-final-v1-r3-up-m8",
+    "pp-final-v1-r3-up-m128",
+    "pp-final-v1-r3-down-m1",
+    "pp-final-v1-r3-down-m8",
+    "pp-final-v1-r3-down-m128",
+    "pp-final-v1-b3-e2a"
+  ]
+}

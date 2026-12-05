@@ -1,0 +1,15 @@
+{
+  "schema_version": "e0_case_result_v1",
+  "id": "E0-I-OPF32-01",
+  "variant": "dev-tsan",
+  "executable": "tests/operator_test",
+  "build_variant_id": "bv-ff435d7cf77c2e62",
+  "binary_sha256": "50c194e91e6c12b8397732ae5d483df669b2405775040a3c4e9f9e844502c8e5",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "result": "PASS",
+  "checks_executed": 3688,
+  "reason": "",
+  "started_utc": "2026-12-04T12:47:12Z",
+  "finished_utc": "2026-12-04T12:47:12Z"
+}

@@ -1,0 +1,15 @@
+{
+  "schema_version": "e0_case_result_v1",
+  "id": "E0-I-SCOPE-02",
+  "variant": "dev-asan",
+  "executable": "tests/scope_test",
+  "build_variant_id": "bv-f00c897590aee910",
+  "binary_sha256": "53ce5eba815832163e20b4ff40596aa034c0a38bdf80856d270be5d32425cf7b",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "result": "NOT_RUN",
+  "checks_executed": 0,
+  "reason": "test not written: requires trace preset",
+  "started_utc": "2026-12-04T12:44:01Z",
+  "finished_utc": "2026-12-04T12:44:02Z"
+}

@@ -1,0 +1,8 @@
+Preparing synthetic up M=1
+Running up-m1-fp32-pool-n-p8-op
+Running up-m1-fp32-direct-none-p1-op
+Running up-m1-w8a8-pool-n-p8-op
+Running up-m1-w8a8-pool-n-p4-op
+Running up-m1-fp32-pool-n-p4-op
+Running up-m1-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks

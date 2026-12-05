@@ -1,0 +1,22 @@
+Resolving local model snapshot...
+Snapshot: /home/meizz/.cache/huggingface/hub/models--meta-llama--Llama-3.2-1B-Instruct/snapshots/9213176726f574b556790deb65791e0c5aa438b6
+Loading model on CPU...
+[transformers] `torch_dtype` is deprecated! Use `dtype` instead!
+Loading weights:   0%|          | 0/146 [00:00<?, ?it/s]Loading weights:   1%|          | 1/146 [00:01<02:55,  1.21s/it]Loading weights:  70%|██████▉   | 102/146 [00:01<00:00, 102.51it/s]Loading weights:  99%|█████████▊| 144/146 [00:01<00:00, 108.27it/s]Loading weights: 100%|██████████| 146/146 [00:01<00:00, 85.53it/s] 
+Running forward pass...
+q_W          shape=(2048, 2048)      std=0.024983 max_abs=0.480469
+q_X_m1       shape=(1, 2048)         std=0.504222 max_abs=4.512378
+q_X_m8       shape=(8, 2048)         std=0.499303 max_abs=5.609535
+q_X_m128     shape=(128, 2048)       std=0.499329 max_abs=7.890254
+up_W         shape=(2048, 8192)      std=0.016443 max_abs=0.318359
+up_X_m1      shape=(1, 2048)         std=0.329829 max_abs=2.092955
+up_X_m8      shape=(8, 2048)         std=0.334754 max_abs=3.640340
+up_X_m128    shape=(128, 2048)       std=0.336841 max_abs=7.330881
+down_W       shape=(8192, 2048)      std=0.016011 max_abs=0.578125
+down_X_m1    shape=(1, 8192)         std=0.061307 max_abs=2.934465
+down_X_m8    shape=(8, 8192)         std=0.054127 max_abs=2.934465
+down_X_m128  shape=(128, 8192)       std=0.051929 max_abs=2.934465
+
+Tensor extraction complete
+Manifest: /home/meizz/cpulp-real-model-e4/tensors/manifest.json
+Tensor count: 12

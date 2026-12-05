@@ -1,0 +1,15 @@
+{
+  "schema_version": "e0_case_result_v1",
+  "id": "E0-I-REL-01",
+  "variant": "trace",
+  "executable": "tests/release_test",
+  "build_variant_id": "bv-93d41db00fffc37d",
+  "binary_sha256": "60584d8b15bafc57112c47b1a97572413c16e6ce3c66720857c0aee5b246552c",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "result": "NOT_RUN",
+  "checks_executed": 0,
+  "reason": "test not written: REL-01 requires a release candidate build",
+  "started_utc": "2026-12-04T12:59:51Z",
+  "finished_utc": "2026-12-04T12:59:51Z"
+}

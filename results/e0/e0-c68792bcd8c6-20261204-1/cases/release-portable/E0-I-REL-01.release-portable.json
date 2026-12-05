@@ -1,0 +1,15 @@
+{
+  "schema_version": "e0_case_result_v1",
+  "id": "E0-I-REL-01",
+  "variant": "release-portable",
+  "executable": "tests/release_test",
+  "build_variant_id": "bv-280748dcb7b210bb",
+  "binary_sha256": "d44c523f114e77de54654c41d8d773c4ab034bc40c8a62e78f12eec235637ff6",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "result": "PASS",
+  "checks_executed": 3,
+  "reason": "preset=release-portable\nbinary_sha256=56c7414163a7191c9545abf7d98824a65cab0df5ba5a5536d885862b40e2659c\ncpu_map=0,1,2,3,4,5,6,7\nwrote /home/meizz/cpulp-artifacts-formal/tmp/release-portable/E0-I-REL-01-30015/platform.json platform_id=plat-5be79841f228 isa=avx,avx2,avx512f,fma,sse4_2\nplatform_id=plat-5be79841f228\n[RUN] q-m1: 20 configs\nrows=180 status={'valid': 180}\nRESULT: OK\n[PASS] q-m1: 20 configurations\n[RUN] q-m8: 36 configs\nrows=324 status={'valid': 324}\nRESULT: OK\n[PASS] q-m8: 36 configurations\n[RUN] q-m128: 36 configs\nrows=324 status={'valid': 324}\nRESULT: OK\n[PASS] q-m128: 36 configurations\n[RUN] up-m1: 8 configs\nrows=72 status={'valid': 72}\nRESULT: OK\n[PASS] up-m1: 8 configurations\n[RUN] up-m8: 14 configs\nrows=126 status={'valid': 126}\nRESULT: OK\n[PASS] up-m8: 14 configurations\n[RUN] up-m128: 14 configs\nrows=126 status={'valid': 126}\nRESULT: OK\n[PASS] up-m128: 14 configurations\n[RUN] down-m1: 8 configs\nrows=72 status={'valid': 72}\nRESULT: OK\n[PASS] down-m1: 8 configurations\n[RUN] down-m8: 14 configs\nrows=126 status={'valid': 126}\nRESULT: OK\n[PASS] down-m8: 14 configurations\n[RUN] down-m128: 14 configs\nrows=126 status={'valid': 126}\nRESULT: OK\n[PASS] down-m128: 14 configurations\nREL-01 FULL: 164/164 configurations PASS\nraw_rows=1476\nwarmup_rows=0 timed_rows=0\n",
+  "started_utc": "2026-12-04T13:00:41Z",
+  "finished_utc": "2026-12-04T13:01:31Z"
+}

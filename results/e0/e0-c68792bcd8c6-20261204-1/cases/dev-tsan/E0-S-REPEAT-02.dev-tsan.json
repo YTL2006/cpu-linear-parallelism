@@ -1,0 +1,15 @@
+{
+  "schema_version": "e0_case_result_v1",
+  "id": "E0-S-REPEAT-02",
+  "variant": "dev-tsan",
+  "executable": "tests/spawn_test",
+  "build_variant_id": "bv-ff435d7cf77c2e62",
+  "binary_sha256": "bacc3fec4a984f9981d5fee6c9ef7c0003b6de38b1f2cca088a9f6454d74c56f",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "result": "PASS",
+  "checks_executed": 221181,
+  "reason": "mixed jobs completed=1000 probe=334 fp32=333 i8=333 | buffer0=500 buffer1=500",
+  "started_utc": "2026-12-04T12:48:19Z",
+  "finished_utc": "2026-12-04T12:48:21Z"
+}

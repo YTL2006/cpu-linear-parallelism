@@ -1,0 +1,15 @@
+{
+  "schema_version": "e0_case_result_v1",
+  "id": "E0-U-AFF-02",
+  "variant": "dev-tsan",
+  "executable": "tests/affinity_test",
+  "build_variant_id": "bv-ff435d7cf77c2e62",
+  "binary_sha256": "2ff0f187912991b3db947a88c2b1339769c47771c788873a000207ec64c3e9a7",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "result": "PASS",
+  "checks_executed": 11,
+  "reason": "",
+  "started_utc": "2026-12-04T12:47:06Z",
+  "finished_utc": "2026-12-04T12:47:06Z"
+}

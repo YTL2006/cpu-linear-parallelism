@@ -1,0 +1,40 @@
+{
+  "allowed_cpus": "0-31",
+  "allowed_mems": "0",
+  "cmake": "cmake version 4.1.2",
+  "compiler": "g++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+  "cores": "16",
+  "cpu_model": "AMD Ryzen 9 8940HX with Radeon Graphics",
+  "frozen": true,
+  "isa_flags": [
+    "avx",
+    "avx2",
+    "avx512f",
+    "fma",
+    "sse4_2"
+  ],
+  "kernel": "6.6.87.2-microsoft-standard-WSL2",
+  "numa_nodes": "1",
+  "os": "PRETTY_NAME=\"Ubuntu 22.04.5 LTS\"",
+  "platform_id": "plat-5be79841f228",
+  "python": "3.10.12",
+  "schema_version": "platform_v1",
+  "slurm": {
+    "job_id": "not_applicable",
+    "node": "not_applicable"
+  },
+  "sockets": "1",
+  "threads_per_core": "2",
+  "unknowns": [
+    {
+      "field": "frequency_and_thermal",
+      "reason": "not measured by design"
+    },
+    {
+      "field": "host_core_binding",
+      "reason": "WSL2: guest pinning does not fix host cores (R-04)"
+    }
+  ],
+  "wsl": true,
+  "wsl_distro": "Ubuntu-22.04-D"
+}
