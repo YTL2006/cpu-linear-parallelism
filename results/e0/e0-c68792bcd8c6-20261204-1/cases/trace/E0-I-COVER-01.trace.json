@@ -1,0 +1,15 @@
+{
+  "schema_version": "e0_case_result_v1",
+  "id": "E0-I-COVER-01",
+  "variant": "trace",
+  "executable": "tests/executor_test",
+  "build_variant_id": "bv-93d41db00fffc37d",
+  "binary_sha256": "8540540bad00c987b612537089c708dc6e905a97677a94a23b6bbc4b339d9838",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "result": "PASS",
+  "checks_executed": 372,
+  "reason": "",
+  "started_utc": "2026-12-04T12:59:50Z",
+  "finished_utc": "2026-12-04T12:59:50Z"
+}

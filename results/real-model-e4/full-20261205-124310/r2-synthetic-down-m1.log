@@ -1,0 +1,8 @@
+Preparing synthetic down M=1
+Running down-m1-fp32-pool-n-p8-op
+Running down-m1-fp32-direct-none-p1-op
+Running down-m1-w8a8-pool-n-p8-op
+Running down-m1-w8a8-pool-n-p4-op
+Running down-m1-fp32-pool-n-p4-op
+Running down-m1-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks

@@ -1,0 +1,54 @@
+{
+  "schema_version": "manifest_v1",
+  "session_id": "pp-final-v1-r5-up-m128", "campaign_id": "pp-final-v1", "mode": "formal",
+  "session_status": "complete", "exit_code": 0,
+  "formal_authorization_id": "ba20486f991541bf93837068777edcac",
+  "time": { "start_utc": "2026-12-05T08:09:39Z", "end_utc": "2026-12-05T08:10:53Z", "day_id": "2026-12-05", "time_window_id": "afternoon" },
+  "build": { "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd", "dirty": false, "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5", "build_variant_id": "bv-9c579288344b3253", "preset": "release-avx2", "binary_sha256": "e8dcc0d81404b76817cd89b321863eebdda6ef8a2280336698a3b37e9073bbf9", "compiler": "GNU", "compiler_version": "11.4.0", "cxx_flags": "", "fault_injection": false, "trace": false, "stub_count": 0, "e0_group_id": "e0-c68792bcd8c6-20261204-1" },
+  "contracts": { "api": "cpulp_api_v0.1", "fp32": "fp32_ikj_v1", "w8a8": "symmetric_w8a8_tensor_v1", "raw": "raw_v1", "matrix": "matrix_v1", "matrix_sha256": "f9bcf24bd3d23dc0bb207d324d5d2ac5c012de7fb4daf13851a73fbec9d067f8", "order_sha256": "132858004b5592effd8dc35f5bbe8f5ec71dbce7c6a7c432e8bcaba3018db02d" },
+  "platform": {
+  "allowed_cpus": "0-31",
+  "allowed_mems": "0",
+  "cmake": "cmake version 4.1.2",
+  "compiler": "g++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+  "cores": "16",
+  "cpu_model": "AMD Ryzen 9 8940HX with Radeon Graphics",
+  "frozen": true,
+  "isa_flags": [
+    "avx",
+    "avx2",
+    "avx512f",
+    "fma",
+    "sse4_2"
+  ],
+  "kernel": "6.6.87.2-microsoft-standard-WSL2",
+  "numa_nodes": "1",
+  "os": "PRETTY_NAME=\"Ubuntu 22.04.5 LTS\"",
+  "platform_id": "plat-5be79841f228",
+  "python": "3.10.12",
+  "schema_version": "platform_v1",
+  "slurm": {
+    "job_id": "not_applicable",
+    "node": "not_applicable"
+  },
+  "sockets": "1",
+  "threads_per_core": "2",
+  "unknowns": [
+    {
+      "field": "frequency_and_thermal",
+      "reason": "not measured by design"
+    },
+    {
+      "field": "host_core_binding",
+      "reason": "WSL2: guest pinning does not fix host cores (R-04)"
+    }
+  ],
+  "wsl": true,
+  "wsl_distro": "Ubuntu-22.04-D"
+}
+,
+  "placement": { "cpu_map_id": "cpumap-a8d06f6edf81e5ea", "cpu_map": [0, 2, 4, 6, 8, 10, 12, 14], "policy": "pin_and_verify" },
+  "clock": { "name": "steady_clock", "period_ns": 1, "min_observed_delta_ns": 30 },
+  "seeds": { "input_seed": "1", "order_seed": "42" },
+  "unknowns": []
+}

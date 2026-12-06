@@ -1,0 +1,119 @@
+{
+  "schema_version": "runtime_empty_diagnostic_v1",
+  "diagnostic_id": "runtime-empty-v1",
+  "mode": "diagnostic",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "formal_binary_sha256": "e8dcc0d81404b76817cd89b321863eebdda6ef8a2280336698a3b37e9073bbf9",
+  "linked_artifact_hashes": {
+    "bin/cpulp_bench": "e8dcc0d81404b76817cd89b321863eebdda6ef8a2280336698a3b37e9073bbf9",
+    "src/core/libcpulp_core.a": "1d97ac4f560c530ee923ab20b75773151b1dd0e84fcc66f62ff60be1f7ec7ab3",
+    "src/runtime/libcpulp_runtime.a": "8cb1d890369a7ee93097f7d8ecfa509676560a9a99f3d47702b02d392247c952",
+    "src/bench/libcpulp_bench_lib.a": "e2488c160d0c3477b97d3a7c2f0d27023ffec46f61d342bdb87f9de3ca6ceeb1"
+  },
+  "diagnostic_binary_sha256": "4355f738c9fb4dcf4a84c56eefeb1af81099bd566642c6e7333cba220b7c3b6d",
+  "diagnostic_source_sha256": "a553fb189f888005d0caf514e3255cd46b0c09bdae636d42f14999669c6f48f6",
+  "orchestrator_sha256": "e38f821360074f4ecc56b39e9b05c87b61d65510ecad0a164cc605eb5b45ae81",
+  "compiler": "g++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+  "compile_command": [
+    "g++",
+    "-std=c++17",
+    "-O3",
+    "-DNDEBUG",
+    "-mavx2",
+    "-D_GNU_SOURCE",
+    "-ffp-contract=off",
+    "-fno-fast-math",
+    "-fno-associative-math",
+    "-fno-reciprocal-math",
+    "-fno-unsafe-math-optimizations",
+    "-Wall",
+    "-Wextra",
+    "-Wpedantic",
+    "-Wshadow",
+    "-pthread",
+    "-I/home/meizz/pp-final/github/cpu-linear-parallelism/include",
+    "-I/home/meizz/pp-final/github/cpu-linear-parallelism/src",
+    "/home/meizz/pp-final/github/cpulp-data-release/experiments/runtime-empty/runtime_empty_bench.cpp",
+    "/home/meizz/pp-final/github/cpu-linear-parallelism/build/release-avx2/src/bench/libcpulp_bench_lib.a",
+    "/home/meizz/pp-final/github/cpu-linear-parallelism/build/release-avx2/src/runtime/libcpulp_runtime.a",
+    "/home/meizz/pp-final/github/cpu-linear-parallelism/build/release-avx2/src/core/libcpulp_core.a",
+    "-o",
+    "/home/meizz/cpulp-artifacts-formal/diagnostics/runtime-empty-v1/runtime_empty_bench"
+  ],
+  "platform": {
+    "schema_version": "platform_v1",
+    "frozen": false,
+    "platform_id": "plat-5be79841f228",
+    "cpu_model": "AMD Ryzen 9 8940HX with Radeon Graphics",
+    "isa_flags": [
+      "avx",
+      "avx2",
+      "avx512f",
+      "fma",
+      "sse4_2"
+    ],
+    "sockets": "1",
+    "cores": "16",
+    "threads_per_core": "2",
+    "numa_nodes": "1",
+    "kernel": "6.6.87.2-microsoft-standard-WSL2",
+    "os": "PRETTY_NAME=\"Ubuntu 22.04.5 LTS\"",
+    "wsl": true,
+    "wsl_distro": "Ubuntu-22.04-D",
+    "slurm": {
+      "job_id": "not_applicable",
+      "node": "not_applicable"
+    },
+    "allowed_cpus": "0-31",
+    "allowed_mems": "0",
+    "compiler": "g++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+    "cmake": "cmake version 4.1.2",
+    "python": "3.10.12",
+    "unknowns": [
+      {
+        "field": "frequency_and_thermal",
+        "reason": "not measured by design"
+      },
+      {
+        "field": "host_core_binding",
+        "reason": "WSL2: guest pinning does not fix host cores (R-04)"
+      }
+    ]
+  },
+  "cpu_map": [
+    0,
+    2,
+    4,
+    6,
+    8,
+    10,
+    12,
+    14
+  ],
+  "shape": [
+    1,
+    2048,
+    2048
+  ],
+  "replicates": 6,
+  "configuration_order": "cyclic_shift_v1",
+  "warmup_per_config": 5,
+  "timed_per_config": 10,
+  "raw_rows": 630,
+  "timed_rows": 420,
+  "files": {
+    "r1.csv": "021d99ce2bb455b4348763334f6dd48e88910f12d1b69e5377a958b84fff5e4d",
+    "r1.log": "a185c5918b09aee581ecc39d90f2b0a9f220b2ba6405bd690a527b0030abd8fa",
+    "r2.csv": "cafecf2eeac784a26040f0fef567eff32734b2e912b7144e18d6f238c3b1922c",
+    "r2.log": "a185c5918b09aee581ecc39d90f2b0a9f220b2ba6405bd690a527b0030abd8fa",
+    "r3.csv": "2adc27d412f8823a53ff7350a11b90653082121b8b54681f3eb124e99f9c412e",
+    "r3.log": "a185c5918b09aee581ecc39d90f2b0a9f220b2ba6405bd690a527b0030abd8fa",
+    "r4.csv": "2e50c6b31a65d8dc0898eec15d5fe72d22261ca734a740fc4f441f3c51fe22d1",
+    "r4.log": "a185c5918b09aee581ecc39d90f2b0a9f220b2ba6405bd690a527b0030abd8fa",
+    "r5.csv": "dcc6b5f752dc2cec8530b67fa58d56f151bc57110575e52eeda5e31dffb1f8d6",
+    "r5.log": "a185c5918b09aee581ecc39d90f2b0a9f220b2ba6405bd690a527b0030abd8fa",
+    "r6.csv": "323b88eb85e4e7656c14991cec0c00b4814a15a66231f2c5a4b8e11064f21855",
+    "r6.log": "a185c5918b09aee581ecc39d90f2b0a9f220b2ba6405bd690a527b0030abd8fa"
+  },
+  "status": "complete"
+}

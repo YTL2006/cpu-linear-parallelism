@@ -1,0 +1,130 @@
+{
+  "binaries": {
+    "cpulp_bench": "e8dcc0d81404b76817cd89b321863eebdda6ef8a2280336698a3b37e9073bbf9",
+    "tests/affinity_test": "7b27c2711ddaab9e07641ff29b68dbc008f12b3d7ab50d6bfebd62b21bb4a644",
+    "tests/compute_job_test": "f520a64210df5b5d2c2c8cf7b1af2e95c1dec6507945af7f29c10f79eddde39e",
+    "tests/config_test": "3622232e77f4b5a0ef4f9c2a73fa08a0fa315472c503fb79f29cff8383493b5a",
+    "tests/cpulp_stub_marker_probe": "8921eb39858bfed7d51e783336970dc21aea6e3bc487f391f4519c19d2a54983",
+    "tests/executor_test": "7522be34400252fe1b64986d0222e1660ec5097ca72878d80ec913af225c6019",
+    "tests/kernel_fp32_test": "5d005f442a18f80dad8db4419f2019b5cca19c83a39139ddd46e5e1244b4c55c",
+    "tests/kernel_i8_test": "74c3d7c21d1533bc0fa7c6d9b539fdbe39e2831ff29cd1d286d03b582991781c",
+    "tests/matrix_test": "398fbd9c771a4570ba57f2a9920462beac1a9e809f47224aa8209a696ff5d988",
+    "tests/operator_test": "a20c0782e5797b9a1cb6b219146ec237345dde25c89fd61f298bd4d3ee99800a",
+    "tests/partition_test": "01fc2048c405128f9dcf6dee1e3b66a0e020d33e132cebb6e1b99341ec612a16",
+    "tests/pool_self_test": "c63a6d82b30ffb719bbdf54d4f5801405f81e7818d9094d484cdb038b4484e3b",
+    "tests/quant_test": "3f4655b4b7c781dd19b8d0636bd0b99c3d954fd007a27a6bce2919aca6f6801b",
+    "tests/raw_test": "b5e2fcfc546688dee0b31441526e79c8769a7e0b3c5e1e6215917efabb55b4c6",
+    "tests/reference_fp64_test": "0c3e4f46304b32c4bf4370591ef3a29878b196aa6a6bd68a4a861b30512ba58b",
+    "tests/reference_int64_test": "c5071ab7faa114007ced0bd36f0309fbc121298e045b57c019f6a17cf7b22207",
+    "tests/reference_quant_test": "2c05f744f2f2a9ed362cba0970b29699c515742bccef070512aad29fc72c4782",
+    "tests/reference_tolerance_test": "3f825c106e8cec5d0cf413fefbf943f169acee524f2f09ffa385ae96a0a697d0",
+    "tests/release_test": "dd80f1e98baeef3c7f8df88c0411b6229ea9454d8d02061d196c4e9b283cc17c",
+    "tests/runner_validation_test": "42a737c5fcd422ddecee64ff0852f55da0e8c7fb215544521fc463807f2b8c3a",
+    "tests/runtime_stress_test": "170a9fda0a08352f7542252219647b3e2c0d5dba6a2fbc4e9350b4029a551dcc",
+    "tests/scope_test": "fecdad3755cdd0ab63d34777ca75a3d81abf38425423f7f6ab77d12a1928cd7a",
+    "tests/sha256_test": "f5597e0f621cfd12b793eab47f3746eef46394ced295c1c25deb600a59eb0803",
+    "tests/spawn_test": "97acb89c9f19763eb7c5af6961711db276e873defcae5353d43ab16c1184ae6a",
+    "tests/status_test": "98ae021ba5c1064c8adc50dc99c487d24f1e4884ad5b9e42a73be785edb1aa90",
+    "tests/support_selftest": "a1147ccc068b0c62fcc5a944330daad939a5379ea9f945e6c7229913a7d90bc2",
+    "tests/tsan_test": "620e535938c751b03100a3eed7f4467758b4ee04dc6934e848e6d527ee5cd051"
+  },
+  "binary_stub_markers": 0,
+  "build_variant_id": "bv-9c579288344b3253",
+  "build_variant_id_scope": {
+    "covers": [
+      "compiler path, id, version and --version text",
+      "CMake version, generator, preset, build type",
+      "CPULP_* options",
+      "CMAKE_CXX_FLAGS(_<TYPE>), project compile options and definitions",
+      "project link options (sanitizers)",
+      "CMAKE_EXE_LINKER_FLAGS(_<TYPE>), CMAKE_STATIC_LINKER_FLAGS(_<TYPE>)",
+      "linker the driver invokes and its version line; CMAKE_LINKER, CMAKE_AR, CMAKE_RANLIB",
+      "cpulp_bench target LINK_OPTIONS and LINK_LIBRARIES (whole-archive wrapping)"
+    ],
+    "exact_identity": "binaries.<name> SHA-256 (binary_sha256)",
+    "not_covered": [
+      "contents/versions of system libraries linked or loaded at run time (libstdc++, libc, libpthread)",
+      "environment variables read by the compiler driver or linker (e.g. LIBRARY_PATH, COMPILER_PATH, GCC_EXEC_PREFIX)",
+      "per-source COMPILE_OPTIONS / target properties of libraries other than cpulp_bench",
+      "test executables' own target link properties"
+    ]
+  },
+  "contracts": {
+    "api": "cpulp_api_v0.1",
+    "fp32": "fp32_ikj_v1",
+    "matrix": "matrix_v1",
+    "raw": "raw_v1",
+    "w8a8": "symmetric_w8a8_tensor_v1"
+  },
+  "dirty": false,
+  "fault_injection": false,
+  "git": true,
+  "ignored_in_source": [],
+  "preset": "release-avx2",
+  "schema_version": "build_info_v2",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_stub_count": 0,
+  "source_tree_files": 157,
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "stub_count": 0,
+  "stub_scope": "candidate link closure of cpulp_bench (errata C2): /home/meizz/pp-final/github/cpu-linear-parallelism/build/release-avx2/candidate_sources.txt",
+  "trace": false,
+  "variant_inputs": {
+    "cmake": {
+      "build_type": "Release",
+      "generator": "Unix Makefiles",
+      "preset": "release-avx2",
+      "version": "4.1.2"
+    },
+    "compiler": {
+      "id": "GNU",
+      "path": "/usr/bin/c++",
+      "version": "11.4.0",
+      "version_text": "c++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0\nCopyright (C) 2021 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
+    },
+    "flags": {
+      "compile_options": [
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fno-associative-math",
+        "-fno-reciprocal-math",
+        "-fno-unsafe-math-optimizations",
+        "-Wall",
+        "-Wextra",
+        "-Wpedantic",
+        "-Wshadow",
+        "-mavx2"
+      ],
+      "cxx_extensions": false,
+      "cxx_flags": "",
+      "cxx_flags_build_type": "-O3 -DNDEBUG",
+      "cxx_standard": "17",
+      "defines": [
+        "_GNU_SOURCE"
+      ],
+      "link_options": []
+    },
+    "link": {
+      "cmake_ar": "/usr/bin/ar",
+      "cmake_linker": "/usr/bin/ld",
+      "cmake_ranlib": "/usr/bin/ranlib",
+      "cpulp_bench_target": {
+        "LINK_LIBRARIES": "-Wl,--whole-archive|cpulp_core|cpulp_kernels|cpulp_quant|cpulp_runtime|cpulp_operator|cpulp_test_reference|cpulp_bench_lib|-Wl,--no-whole-archive|cpulp_bench_lib|Threads::Threads",
+        "LINK_OPTIONS": ""
+      },
+      "driver_ld": "ld",
+      "exe_linker_flags": "",
+      "exe_linker_flags_build_type": "",
+      "ld_version": "GNU ld (GNU Binutils for Ubuntu) 2.38",
+      "static_linker_flags": "",
+      "static_linker_flags_build_type": ""
+    },
+    "options": {
+      "CPULP_ENABLE_TRACE": false,
+      "CPULP_FAULT_INJECTION": false,
+      "CPULP_ISA": "avx2",
+      "CPULP_SANITIZER": "none",
+      "CPULP_WERROR": "OFF"
+    }
+  }
+}

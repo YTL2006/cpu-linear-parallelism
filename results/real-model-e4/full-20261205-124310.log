@@ -1,0 +1,768 @@
+/home/meizz/pp-final/github/cpu-linear-parallelism/build/release-avx2/bin/cpulp_bench: OK
+/home/meizz/cpulp-real-model-e4/e4_bench: OK
+/home/meizz/pp-final/github/cpu-linear-parallelism/build/release-avx2/src/core/libcpulp_core.a: OK
+/home/meizz/pp-final/github/cpu-linear-parallelism/build/release-avx2/src/kernels/libcpulp_kernels.a: OK
+/home/meizz/pp-final/github/cpu-linear-parallelism/build/release-avx2/src/quant/libcpulp_quant.a: OK
+/home/meizz/pp-final/github/cpu-linear-parallelism/build/release-avx2/src/runtime/libcpulp_runtime.a: OK
+/home/meizz/pp-final/github/cpu-linear-parallelism/build/release-avx2/src/operator/libcpulp_operator.a: OK
+/home/meizz/pp-final/github/cpu-linear-parallelism/build/release-avx2/src/bench/libcpulp_bench_lib.a: OK
+/home/meizz/pp-final/github/cpu-linear-parallelism/build/release-avx2/tests/reference/libcpulp_test_reference.a: OK
+
+========================================
+[1/54] Round 1
+synthetic q M=1
+2026-12-05T12:43:10+08:00
+========================================
+Preparing synthetic q M=1
+Running q-m1-fp32-pool-n-p4-op
+Running q-m1-w8a8-direct-none-p1-op
+Running q-m1-fp32-pool-n-p8-op
+Running q-m1-fp32-direct-none-p1-op
+Running q-m1-w8a8-pool-n-p8-op
+Running q-m1-w8a8-pool-n-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[2/54] Round 1
+real q M=1
+2026-12-05T12:43:10+08:00
+========================================
+Preparing real q M=1
+Running q-m1-fp32-pool-n-p4-op
+Running q-m1-w8a8-direct-none-p1-op
+Running q-m1-fp32-pool-n-p8-op
+Running q-m1-fp32-direct-none-p1-op
+Running q-m1-w8a8-pool-n-p8-op
+Running q-m1-w8a8-pool-n-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[3/54] Round 1
+real q M=8
+2026-12-05T12:43:11+08:00
+========================================
+Preparing real q M=8
+Running q-m8-fp32-pool-m-p4-op
+Running q-m8-w8a8-direct-none-p1-op
+Running q-m8-fp32-pool-m-p8-op
+Running q-m8-fp32-direct-none-p1-op
+Running q-m8-w8a8-pool-m-p8-op
+Running q-m8-w8a8-pool-m-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[4/54] Round 1
+synthetic q M=8
+2026-12-05T12:43:12+08:00
+========================================
+Preparing synthetic q M=8
+Running q-m8-fp32-pool-m-p4-op
+Running q-m8-w8a8-direct-none-p1-op
+Running q-m8-fp32-pool-m-p8-op
+Running q-m8-fp32-direct-none-p1-op
+Running q-m8-w8a8-pool-m-p8-op
+Running q-m8-w8a8-pool-m-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[5/54] Round 1
+synthetic q M=128
+2026-12-05T12:43:12+08:00
+========================================
+Preparing synthetic q M=128
+Running q-m128-fp32-pool-m-p4-op
+Running q-m128-w8a8-direct-none-p1-op
+Running q-m128-fp32-pool-m-p8-op
+Running q-m128-fp32-direct-none-p1-op
+Running q-m128-w8a8-pool-m-p8-op
+Running q-m128-w8a8-pool-m-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[6/54] Round 1
+real q M=128
+2026-12-05T12:43:21+08:00
+========================================
+Preparing real q M=128
+Running q-m128-fp32-pool-m-p4-op
+Running q-m128-w8a8-direct-none-p1-op
+Running q-m128-fp32-pool-m-p8-op
+Running q-m128-fp32-direct-none-p1-op
+Running q-m128-w8a8-pool-m-p8-op
+Running q-m128-w8a8-pool-m-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[7/54] Round 1
+real up M=1
+2026-12-05T12:43:29+08:00
+========================================
+Preparing real up M=1
+Running up-m1-fp32-pool-n-p4-op
+Running up-m1-w8a8-direct-none-p1-op
+Running up-m1-fp32-pool-n-p8-op
+Running up-m1-fp32-direct-none-p1-op
+Running up-m1-w8a8-pool-n-p8-op
+Running up-m1-w8a8-pool-n-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[8/54] Round 1
+synthetic up M=1
+2026-12-05T12:43:31+08:00
+========================================
+Preparing synthetic up M=1
+Running up-m1-fp32-pool-n-p4-op
+Running up-m1-w8a8-direct-none-p1-op
+Running up-m1-fp32-pool-n-p8-op
+Running up-m1-fp32-direct-none-p1-op
+Running up-m1-w8a8-pool-n-p8-op
+Running up-m1-w8a8-pool-n-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[9/54] Round 1
+synthetic up M=8
+2026-12-05T12:43:33+08:00
+========================================
+Preparing synthetic up M=8
+Running up-m8-fp32-pool-m-p4-op
+Running up-m8-w8a8-direct-none-p1-op
+Running up-m8-fp32-pool-m-p8-op
+Running up-m8-fp32-direct-none-p1-op
+Running up-m8-w8a8-pool-m-p8-op
+Running up-m8-w8a8-pool-m-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[10/54] Round 1
+real up M=8
+2026-12-05T12:43:37+08:00
+========================================
+Preparing real up M=8
+Running up-m8-fp32-pool-m-p4-op
+Running up-m8-w8a8-direct-none-p1-op
+Running up-m8-fp32-pool-m-p8-op
+Running up-m8-fp32-direct-none-p1-op
+Running up-m8-w8a8-pool-m-p8-op
+Running up-m8-w8a8-pool-m-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[11/54] Round 1
+real up M=128
+2026-12-05T12:43:41+08:00
+========================================
+Preparing real up M=128
+Running up-m128-fp32-pool-m-p4-op
+Running up-m128-w8a8-direct-none-p1-op
+Running up-m128-fp32-pool-m-p8-op
+Running up-m128-fp32-direct-none-p1-op
+Running up-m128-w8a8-pool-m-p8-op
+Running up-m128-w8a8-pool-m-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[12/54] Round 1
+synthetic up M=128
+2026-12-05T12:44:36+08:00
+========================================
+Preparing synthetic up M=128
+Running up-m128-fp32-pool-m-p4-op
+Running up-m128-w8a8-direct-none-p1-op
+Running up-m128-fp32-pool-m-p8-op
+Running up-m128-fp32-direct-none-p1-op
+Running up-m128-w8a8-pool-m-p8-op
+Running up-m128-w8a8-pool-m-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[13/54] Round 1
+synthetic down M=1
+2026-12-05T12:45:30+08:00
+========================================
+Preparing synthetic down M=1
+Running down-m1-fp32-pool-n-p4-op
+Running down-m1-w8a8-direct-none-p1-op
+Running down-m1-fp32-pool-n-p8-op
+Running down-m1-fp32-direct-none-p1-op
+Running down-m1-w8a8-pool-n-p8-op
+Running down-m1-w8a8-pool-n-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[14/54] Round 1
+real down M=1
+2026-12-05T12:45:31+08:00
+========================================
+Preparing real down M=1
+Running down-m1-fp32-pool-n-p4-op
+Running down-m1-w8a8-direct-none-p1-op
+Running down-m1-fp32-pool-n-p8-op
+Running down-m1-fp32-direct-none-p1-op
+Running down-m1-w8a8-pool-n-p8-op
+Running down-m1-w8a8-pool-n-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[15/54] Round 1
+real down M=8
+2026-12-05T12:45:33+08:00
+========================================
+Preparing real down M=8
+Running down-m8-fp32-pool-m-p4-op
+Running down-m8-w8a8-direct-none-p1-op
+Running down-m8-fp32-pool-m-p8-op
+Running down-m8-fp32-direct-none-p1-op
+Running down-m8-w8a8-pool-m-p8-op
+Running down-m8-w8a8-pool-m-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[16/54] Round 1
+synthetic down M=8
+2026-12-05T12:45:37+08:00
+========================================
+Preparing synthetic down M=8
+Running down-m8-fp32-pool-m-p4-op
+Running down-m8-w8a8-direct-none-p1-op
+Running down-m8-fp32-pool-m-p8-op
+Running down-m8-fp32-direct-none-p1-op
+Running down-m8-w8a8-pool-m-p8-op
+Running down-m8-w8a8-pool-m-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[17/54] Round 1
+synthetic down M=128
+2026-12-05T12:45:41+08:00
+========================================
+Preparing synthetic down M=128
+Running down-m128-fp32-pool-m-p4-op
+Running down-m128-w8a8-direct-none-p1-op
+Running down-m128-fp32-pool-m-p8-op
+Running down-m128-fp32-direct-none-p1-op
+Running down-m128-w8a8-pool-m-p8-op
+Running down-m128-w8a8-pool-m-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[18/54] Round 1
+real down M=128
+2026-12-05T12:46:24+08:00
+========================================
+Preparing real down M=128
+Running down-m128-fp32-pool-m-p4-op
+Running down-m128-w8a8-direct-none-p1-op
+Running down-m128-fp32-pool-m-p8-op
+Running down-m128-fp32-direct-none-p1-op
+Running down-m128-w8a8-pool-m-p8-op
+Running down-m128-w8a8-pool-m-p4-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[19/54] Round 2
+real up M=1
+2026-12-05T12:47:11+08:00
+========================================
+Preparing real up M=1
+Running up-m1-fp32-pool-n-p8-op
+Running up-m1-fp32-direct-none-p1-op
+Running up-m1-w8a8-pool-n-p8-op
+Running up-m1-w8a8-pool-n-p4-op
+Running up-m1-fp32-pool-n-p4-op
+Running up-m1-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[20/54] Round 2
+synthetic up M=1
+2026-12-05T12:47:12+08:00
+========================================
+Preparing synthetic up M=1
+Running up-m1-fp32-pool-n-p8-op
+Running up-m1-fp32-direct-none-p1-op
+Running up-m1-w8a8-pool-n-p8-op
+Running up-m1-w8a8-pool-n-p4-op
+Running up-m1-fp32-pool-n-p4-op
+Running up-m1-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[21/54] Round 2
+synthetic up M=8
+2026-12-05T12:47:14+08:00
+========================================
+Preparing synthetic up M=8
+Running up-m8-fp32-pool-m-p8-op
+Running up-m8-fp32-direct-none-p1-op
+Running up-m8-w8a8-pool-m-p8-op
+Running up-m8-w8a8-pool-m-p4-op
+Running up-m8-fp32-pool-m-p4-op
+Running up-m8-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[22/54] Round 2
+real up M=8
+2026-12-05T12:47:18+08:00
+========================================
+Preparing real up M=8
+Running up-m8-fp32-pool-m-p8-op
+Running up-m8-fp32-direct-none-p1-op
+Running up-m8-w8a8-pool-m-p8-op
+Running up-m8-w8a8-pool-m-p4-op
+Running up-m8-fp32-pool-m-p4-op
+Running up-m8-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[23/54] Round 2
+real up M=128
+2026-12-05T12:47:22+08:00
+========================================
+Preparing real up M=128
+Running up-m128-fp32-pool-m-p8-op
+Running up-m128-fp32-direct-none-p1-op
+Running up-m128-w8a8-pool-m-p8-op
+Running up-m128-w8a8-pool-m-p4-op
+Running up-m128-fp32-pool-m-p4-op
+Running up-m128-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[24/54] Round 2
+synthetic up M=128
+2026-12-05T12:48:17+08:00
+========================================
+Preparing synthetic up M=128
+Running up-m128-fp32-pool-m-p8-op
+Running up-m128-fp32-direct-none-p1-op
+Running up-m128-w8a8-pool-m-p8-op
+Running up-m128-w8a8-pool-m-p4-op
+Running up-m128-fp32-pool-m-p4-op
+Running up-m128-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[25/54] Round 2
+synthetic down M=1
+2026-12-05T12:49:11+08:00
+========================================
+Preparing synthetic down M=1
+Running down-m1-fp32-pool-n-p8-op
+Running down-m1-fp32-direct-none-p1-op
+Running down-m1-w8a8-pool-n-p8-op
+Running down-m1-w8a8-pool-n-p4-op
+Running down-m1-fp32-pool-n-p4-op
+Running down-m1-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[26/54] Round 2
+real down M=1
+2026-12-05T12:49:13+08:00
+========================================
+Preparing real down M=1
+Running down-m1-fp32-pool-n-p8-op
+Running down-m1-fp32-direct-none-p1-op
+Running down-m1-w8a8-pool-n-p8-op
+Running down-m1-w8a8-pool-n-p4-op
+Running down-m1-fp32-pool-n-p4-op
+Running down-m1-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[27/54] Round 2
+real down M=8
+2026-12-05T12:49:15+08:00
+========================================
+Preparing real down M=8
+Running down-m8-fp32-pool-m-p8-op
+Running down-m8-fp32-direct-none-p1-op
+Running down-m8-w8a8-pool-m-p8-op
+Running down-m8-w8a8-pool-m-p4-op
+Running down-m8-fp32-pool-m-p4-op
+Running down-m8-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[28/54] Round 2
+synthetic down M=8
+2026-12-05T12:49:19+08:00
+========================================
+Preparing synthetic down M=8
+Running down-m8-fp32-pool-m-p8-op
+Running down-m8-fp32-direct-none-p1-op
+Running down-m8-w8a8-pool-m-p8-op
+Running down-m8-w8a8-pool-m-p4-op
+Running down-m8-fp32-pool-m-p4-op
+Running down-m8-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[29/54] Round 2
+synthetic down M=128
+2026-12-05T12:49:22+08:00
+========================================
+Preparing synthetic down M=128
+Running down-m128-fp32-pool-m-p8-op
+Running down-m128-fp32-direct-none-p1-op
+Running down-m128-w8a8-pool-m-p8-op
+Running down-m128-w8a8-pool-m-p4-op
+Running down-m128-fp32-pool-m-p4-op
+Running down-m128-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[30/54] Round 2
+real down M=128
+2026-12-05T12:50:08+08:00
+========================================
+Preparing real down M=128
+Running down-m128-fp32-pool-m-p8-op
+Running down-m128-fp32-direct-none-p1-op
+Running down-m128-w8a8-pool-m-p8-op
+Running down-m128-w8a8-pool-m-p4-op
+Running down-m128-fp32-pool-m-p4-op
+Running down-m128-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[31/54] Round 2
+real q M=1
+2026-12-05T12:50:55+08:00
+========================================
+Preparing real q M=1
+Running q-m1-fp32-pool-n-p8-op
+Running q-m1-fp32-direct-none-p1-op
+Running q-m1-w8a8-pool-n-p8-op
+Running q-m1-w8a8-pool-n-p4-op
+Running q-m1-fp32-pool-n-p4-op
+Running q-m1-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[32/54] Round 2
+synthetic q M=1
+2026-12-05T12:50:56+08:00
+========================================
+Preparing synthetic q M=1
+Running q-m1-fp32-pool-n-p8-op
+Running q-m1-fp32-direct-none-p1-op
+Running q-m1-w8a8-pool-n-p8-op
+Running q-m1-w8a8-pool-n-p4-op
+Running q-m1-fp32-pool-n-p4-op
+Running q-m1-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[33/54] Round 2
+synthetic q M=8
+2026-12-05T12:50:56+08:00
+========================================
+Preparing synthetic q M=8
+Running q-m8-fp32-pool-m-p8-op
+Running q-m8-fp32-direct-none-p1-op
+Running q-m8-w8a8-pool-m-p8-op
+Running q-m8-w8a8-pool-m-p4-op
+Running q-m8-fp32-pool-m-p4-op
+Running q-m8-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[34/54] Round 2
+real q M=8
+2026-12-05T12:50:57+08:00
+========================================
+Preparing real q M=8
+Running q-m8-fp32-pool-m-p8-op
+Running q-m8-fp32-direct-none-p1-op
+Running q-m8-w8a8-pool-m-p8-op
+Running q-m8-w8a8-pool-m-p4-op
+Running q-m8-fp32-pool-m-p4-op
+Running q-m8-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[35/54] Round 2
+real q M=128
+2026-12-05T12:50:58+08:00
+========================================
+Preparing real q M=128
+Running q-m128-fp32-pool-m-p8-op
+Running q-m128-fp32-direct-none-p1-op
+Running q-m128-w8a8-pool-m-p8-op
+Running q-m128-w8a8-pool-m-p4-op
+Running q-m128-fp32-pool-m-p4-op
+Running q-m128-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[36/54] Round 2
+synthetic q M=128
+2026-12-05T12:51:07+08:00
+========================================
+Preparing synthetic q M=128
+Running q-m128-fp32-pool-m-p8-op
+Running q-m128-fp32-direct-none-p1-op
+Running q-m128-w8a8-pool-m-p8-op
+Running q-m128-w8a8-pool-m-p4-op
+Running q-m128-fp32-pool-m-p4-op
+Running q-m128-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[37/54] Round 3
+synthetic down M=1
+2026-12-05T12:51:15+08:00
+========================================
+Preparing synthetic down M=1
+Running down-m1-w8a8-pool-n-p8-op
+Running down-m1-w8a8-pool-n-p4-op
+Running down-m1-fp32-pool-n-p4-op
+Running down-m1-w8a8-direct-none-p1-op
+Running down-m1-fp32-pool-n-p8-op
+Running down-m1-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[38/54] Round 3
+real down M=1
+2026-12-05T12:51:17+08:00
+========================================
+Preparing real down M=1
+Running down-m1-w8a8-pool-n-p8-op
+Running down-m1-w8a8-pool-n-p4-op
+Running down-m1-fp32-pool-n-p4-op
+Running down-m1-w8a8-direct-none-p1-op
+Running down-m1-fp32-pool-n-p8-op
+Running down-m1-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[39/54] Round 3
+real down M=8
+2026-12-05T12:51:18+08:00
+========================================
+Preparing real down M=8
+Running down-m8-w8a8-pool-m-p8-op
+Running down-m8-w8a8-pool-m-p4-op
+Running down-m8-fp32-pool-m-p4-op
+Running down-m8-w8a8-direct-none-p1-op
+Running down-m8-fp32-pool-m-p8-op
+Running down-m8-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[40/54] Round 3
+synthetic down M=8
+2026-12-05T12:51:23+08:00
+========================================
+Preparing synthetic down M=8
+Running down-m8-w8a8-pool-m-p8-op
+Running down-m8-w8a8-pool-m-p4-op
+Running down-m8-fp32-pool-m-p4-op
+Running down-m8-w8a8-direct-none-p1-op
+Running down-m8-fp32-pool-m-p8-op
+Running down-m8-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[41/54] Round 3
+synthetic down M=128
+2026-12-05T12:51:26+08:00
+========================================
+Preparing synthetic down M=128
+Running down-m128-w8a8-pool-m-p8-op
+Running down-m128-w8a8-pool-m-p4-op
+Running down-m128-fp32-pool-m-p4-op
+Running down-m128-w8a8-direct-none-p1-op
+Running down-m128-fp32-pool-m-p8-op
+Running down-m128-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[42/54] Round 3
+real down M=128
+2026-12-05T12:52:10+08:00
+========================================
+Preparing real down M=128
+Running down-m128-w8a8-pool-m-p8-op
+Running down-m128-w8a8-pool-m-p4-op
+Running down-m128-fp32-pool-m-p4-op
+Running down-m128-w8a8-direct-none-p1-op
+Running down-m128-fp32-pool-m-p8-op
+Running down-m128-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[43/54] Round 3
+real q M=1
+2026-12-05T12:52:56+08:00
+========================================
+Preparing real q M=1
+Running q-m1-w8a8-pool-n-p8-op
+Running q-m1-w8a8-pool-n-p4-op
+Running q-m1-fp32-pool-n-p4-op
+Running q-m1-w8a8-direct-none-p1-op
+Running q-m1-fp32-pool-n-p8-op
+Running q-m1-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[44/54] Round 3
+synthetic q M=1
+2026-12-05T12:52:57+08:00
+========================================
+Preparing synthetic q M=1
+Running q-m1-w8a8-pool-n-p8-op
+Running q-m1-w8a8-pool-n-p4-op
+Running q-m1-fp32-pool-n-p4-op
+Running q-m1-w8a8-direct-none-p1-op
+Running q-m1-fp32-pool-n-p8-op
+Running q-m1-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[45/54] Round 3
+synthetic q M=8
+2026-12-05T12:52:57+08:00
+========================================
+Preparing synthetic q M=8
+Running q-m8-w8a8-pool-m-p8-op
+Running q-m8-w8a8-pool-m-p4-op
+Running q-m8-fp32-pool-m-p4-op
+Running q-m8-w8a8-direct-none-p1-op
+Running q-m8-fp32-pool-m-p8-op
+Running q-m8-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[46/54] Round 3
+real q M=8
+2026-12-05T12:52:58+08:00
+========================================
+Preparing real q M=8
+Running q-m8-w8a8-pool-m-p8-op
+Running q-m8-w8a8-pool-m-p4-op
+Running q-m8-fp32-pool-m-p4-op
+Running q-m8-w8a8-direct-none-p1-op
+Running q-m8-fp32-pool-m-p8-op
+Running q-m8-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[47/54] Round 3
+real q M=128
+2026-12-05T12:52:59+08:00
+========================================
+Preparing real q M=128
+Running q-m128-w8a8-pool-m-p8-op
+Running q-m128-w8a8-pool-m-p4-op
+Running q-m128-fp32-pool-m-p4-op
+Running q-m128-w8a8-direct-none-p1-op
+Running q-m128-fp32-pool-m-p8-op
+Running q-m128-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[48/54] Round 3
+synthetic q M=128
+2026-12-05T12:53:08+08:00
+========================================
+Preparing synthetic q M=128
+Running q-m128-w8a8-pool-m-p8-op
+Running q-m128-w8a8-pool-m-p4-op
+Running q-m128-fp32-pool-m-p4-op
+Running q-m128-w8a8-direct-none-p1-op
+Running q-m128-fp32-pool-m-p8-op
+Running q-m128-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[49/54] Round 3
+synthetic up M=1
+2026-12-05T12:53:16+08:00
+========================================
+Preparing synthetic up M=1
+Running up-m1-w8a8-pool-n-p8-op
+Running up-m1-w8a8-pool-n-p4-op
+Running up-m1-fp32-pool-n-p4-op
+Running up-m1-w8a8-direct-none-p1-op
+Running up-m1-fp32-pool-n-p8-op
+Running up-m1-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[50/54] Round 3
+real up M=1
+2026-12-05T12:53:18+08:00
+========================================
+Preparing real up M=1
+Running up-m1-w8a8-pool-n-p8-op
+Running up-m1-w8a8-pool-n-p4-op
+Running up-m1-fp32-pool-n-p4-op
+Running up-m1-w8a8-direct-none-p1-op
+Running up-m1-fp32-pool-n-p8-op
+Running up-m1-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[51/54] Round 3
+real up M=8
+2026-12-05T12:53:19+08:00
+========================================
+Preparing real up M=8
+Running up-m8-w8a8-pool-m-p8-op
+Running up-m8-w8a8-pool-m-p4-op
+Running up-m8-fp32-pool-m-p4-op
+Running up-m8-w8a8-direct-none-p1-op
+Running up-m8-fp32-pool-m-p8-op
+Running up-m8-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[52/54] Round 3
+synthetic up M=8
+2026-12-05T12:53:24+08:00
+========================================
+Preparing synthetic up M=8
+Running up-m8-w8a8-pool-m-p8-op
+Running up-m8-w8a8-pool-m-p4-op
+Running up-m8-fp32-pool-m-p4-op
+Running up-m8-w8a8-direct-none-p1-op
+Running up-m8-fp32-pool-m-p8-op
+Running up-m8-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[53/54] Round 3
+synthetic up M=128
+2026-12-05T12:53:28+08:00
+========================================
+Preparing synthetic up M=128
+Running up-m128-w8a8-pool-m-p8-op
+Running up-m128-w8a8-pool-m-p4-op
+Running up-m128-fp32-pool-m-p4-op
+Running up-m128-w8a8-direct-none-p1-op
+Running up-m128-fp32-pool-m-p8-op
+Running up-m128-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+========================================
+[54/54] Round 3
+real up M=128
+2026-12-05T12:54:22+08:00
+========================================
+Preparing real up M=128
+Running up-m128-w8a8-pool-m-p8-op
+Running up-m128-w8a8-pool-m-p4-op
+Running up-m128-fp32-pool-m-p4-op
+Running up-m128-w8a8-direct-none-p1-op
+Running up-m128-fp32-pool-m-p8-op
+Running up-m128-fp32-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks
+
+===== E4 MEASUREMENTS COMPLETE =====
+/home/meizz/cpulp-real-model-e4/results/full-20261205-124310

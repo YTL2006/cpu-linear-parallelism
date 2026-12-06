@@ -1,0 +1,15 @@
+{
+  "schema_version": "e0_case_result_v1",
+  "id": "E0-S-FAULT-02",
+  "variant": "release-portable",
+  "executable": "tests/runtime_stress_test",
+  "build_variant_id": "bv-280748dcb7b210bb",
+  "binary_sha256": "639895b9e986161be9f99be7935caa6b57879fae9d0727bdc86f97376b4b6c32",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "result": "NOT_RUN",
+  "checks_executed": 0,
+  "reason": "test not written: E0-S-FAULT-02 requires CPULP_FAULT_INJECTION=ON",
+  "started_utc": "2026-12-04T13:01:33Z",
+  "finished_utc": "2026-12-04T13:01:33Z"
+}

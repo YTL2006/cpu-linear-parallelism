@@ -1,0 +1,8 @@
+Preparing synthetic q M=128
+Running q-m128-fp32-pool-m-p8-op
+Running q-m128-fp32-direct-none-p1-op
+Running q-m128-w8a8-pool-m-p8-op
+Running q-m128-w8a8-pool-m-p4-op
+Running q-m128-fp32-pool-m-p4-op
+Running q-m128-w8a8-direct-none-p1-op
+PASS: 6 configurations, 60 timed calls, 12 validation checks

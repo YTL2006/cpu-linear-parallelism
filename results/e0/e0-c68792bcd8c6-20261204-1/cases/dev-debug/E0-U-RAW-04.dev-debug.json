@@ -1,0 +1,15 @@
+{
+  "schema_version": "e0_case_result_v1",
+  "id": "E0-U-RAW-04",
+  "variant": "dev-debug",
+  "executable": "tests/raw_test",
+  "build_variant_id": "bv-66bf249aa176e4b2",
+  "binary_sha256": "67a4783164d7cada11daacca036c5a469eaba17a25bf407c3878ea47a27beaf8",
+  "source_rev": "c68792bcd8c6c37caddea50e208d8078f4a7b6cd",
+  "source_tree_sha256": "2ec575dbb636a0e59d2beec0b43810ec0c584f73448e2a7e85c022432ebbfbd5",
+  "result": "PASS",
+  "checks_executed": 10,
+  "reason": "",
+  "started_utc": "2026-12-04T12:41:13Z",
+  "finished_utc": "2026-12-04T12:41:13Z"
+}
