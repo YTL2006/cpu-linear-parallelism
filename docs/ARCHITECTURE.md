@@ -1,7 +1,7 @@
 # Architecture — 程式怎麼串起來
 
 本文件說明 `cpulp` 函式庫與 benchmark runner **目前的實際結構**：每個型別的角色、一次呼叫的資料流、
-三種 Executor 如何在相同 kernel 下公平比較，以及哪些部分已完成、哪些仍是 stub。
+以及三種 Executor 如何在相同 kernel 下進行比較。
 精確的簽章、前後條件與錯誤碼以 [contracts/API.md](contracts/API.md) 為準；數值規則以
 [contracts/NUMERICAL.md](contracts/NUMERICAL.md) 為準。各設計取捨的原始理由（AD-01～AD-21）保存在
 [decisions/ARCHITECTURE_DECISIONS.md](decisions/ARCHITECTURE_DECISIONS.md)。
@@ -150,29 +150,15 @@ run_campaign.py ──（每個 process block 啟動一次 fresh process）─�
 - 正式量測只能經由 `run_campaign.py --mode formal`，它先執行 `formal_preflight.py`（乾淨的 Git tree、E0 PASS、stub 數為 0、凍結的配置雜湊等）。
 - Build identity 分三層：`source_rev`（Git commit 與 `source_tree_sha256`）、`build_variant_id`（compiler 與 flags）、`binary_sha256`。定義見 [process/BUILD_AND_WORKFLOW.md](process/BUILD_AND_WORKFLOW.md) §5。
 
-## 6. 目前完成度
+## 6. Implementation
 
-「Stub 數」來自 `check_stubs.py --list`（`dev-debug`，共 69 個）。Stub 被呼叫時回傳 `kNotImplemented`（`CPULP_STATUS_STUB`）或以 exit 77 結束（`CPULP_STUB`），所以不會產生假的 PASS。
+核心模組、三種 Executor、FP32/W8A8 Operator、
+Benchmark runner 和 RQ1–RQ3 analysis pipelines 均已完成。
 
-| 區域 | 檔案 | 狀態 | Stub 數 | WP |
-|---|---|---|---|---|
-| Status、錯誤碼、`fail_stop` | `src/core/status.cpp` | 已實作 | 0 | WP-0 |
-| `validate_job` | `src/core/compute_job.cpp` | stub | 1 | WP-0 |
-| Matrix | `src/core/matrix.cpp` | stub | 16 | WP-B1 |
-| Partition | `src/core/partition.cpp` | stub | 2 | WP-B2 |
-| FP32 kernel ＋ `make_fp32_job` | `src/kernels/fp32_region.cpp` | stub | 2 | WP-B3 |
-| INT8 kernel ＋ `make_i8_job` | `src/kernels/i8_region.cpp` | stub | 2 | WP-A2 |
-| Quantization | `src/quant/quantization.cpp` | stub | 6 | WP-A1 |
-| Operator | `src/operator/linear_operator.cpp` | stub | 6 | WP-A3 |
-| Affinity、CallerPlacement | `src/runtime/affinity_linux.cpp` | stub | 15 | WP-C1 |
-| Executor 基底、worker 啟動、Direct、empty job、fault injection | `src/runtime/{executor,worker_start,direct,empty_job,fault_injection}.cpp` | stub | 1+1+1+1+6 | WP-C2a |
-| Spawn／Pool | `src/runtime/spawn.cpp`、`pool.cpp` | stub | 1／1 | WP-C2b（A）／WP-C3（C） |
-| E2a sequence driver | `src/bench/sequence.cpp` | stub | 1 | WP-C5 |
-| Oracles | `tests/reference/{fp64_gemm,int64_gemm,quant_reference,fp32_tolerance}.cpp` | stub | 1／1／3／1 | WP-A4／WP-B4 |
-| Benchmark runner（CLI、TSV、timing、raw／manifest writer、SHA-256、scope 流程骨架） | `src/bench/*`（`sequence.*` 除外） | 已實作 | 0 | WP-0 |
-| Test harness、GuardedMatrix、ProbeJob、Watchdog、scope trace | `tests/support/*` | 已實作 | 0 | WP-0 |
-| Scripts（展開、order、campaign、validate、E0 gate、preflight、import、stub／clean 檢查） | `scripts/*` | 已實作 | — | WP-0 |
-| 分析 | `analysis/` | 尚未開始 | — | WP-A5／B5／C5 |
+實作位於 `src/`，測試與 reference implementations 位於 `tests/`，
+分析程式位於 `analysis/`。
+
+正式實驗結果見 [FINAL_RESULTS.md](FINAL_RESULTS.md)。
 
 ## 7. 貫穿全專案的設計原則
 

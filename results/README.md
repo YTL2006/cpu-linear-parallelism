@@ -1,14 +1,21 @@
-# results/ — imported data only (01 §6; 07 §5.2; R1.1 N02)
+# Results
 
-Nothing writes here while a program runs. `cpulp_bench`, `run_campaign.py` and `e0_gate.py` write
-only to an artifacts root **outside** the checkout. After a campaign (or an E0 group) the lead runs
-`scripts/import_results.py`, which re-hashes every file against `artifact_index.jsonl`, copies it
-and writes `IMPORT_MANIFEST.json`; the lead then reviews and commits manually.
+| Directory | Content |
+|---|---|
+| campaigns/pp-final-v1/ | Formal measurements and RQ1–RQ3 analysis |
+| numerical/pp-final-v1/ | Numerical replay evidence |
+| e0/ | E0 gate report and test case records |
+| diagnostics/ | Runtime-empty diagnostic |
+| real-model-e4/ | Real-model tensor experiment |
 
-| Subdirectory | Content | In Git | Usable for conclusions |
-|---|---|---|---|
-| `campaigns/<campaign_id>/` | formal raw CSV, manifests, placement, campaign.json, derived/ | yes | yes |
-| `e0/<e0_group_id>/` | e0_report.json + case records + CTest logs | yes | gate evidence |
-| `diagnostics/<diag_id>/` | diagnostic mode output | yes (marked diagnostic) | descriptive only |
-| `pilot/<pilot_id>/` | `summary.md` only; raw is ignored | summary only | **no** |
-| `scratch/` | personal | never | no |
+正式實驗包含六個 replicates、60 個 process sessions，
+共 24,264 筆 raw rows。
+
+正式量測使用的 source revision 為
+`c68792bcd8c6c37caddea50e208d8078f4a7b6cd`。
+
+各項結果的實驗方法、統計方式和重現指令見
+[../docs/FINAL_RESULTS.md](../docs/FINAL_RESULTS.md)。
+
+Benchmark 執行時的輸出存放於 repository 外的 artifacts root，
+完成後再匯入此目錄。
