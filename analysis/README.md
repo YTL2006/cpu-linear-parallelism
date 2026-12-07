@@ -1,6 +1,19 @@
-# analysis/ — statistics and figures (04 §7)
+# Analysis
 
-Primary implementers: `common/` and `rq1/` B (WP-B5), `rq2/` C (WP-C5), `rq3/` A (WP-A5).
-Analysis may use numpy / pandas / matplotlib **only after team approval (D-19)**; pinned versions go
-in `analysis/requirements.txt` (not created by WP-0) and are installed in a repo-local `.venv/`.
-Gate-related scripts in `scripts/` stay standard-library only. Nothing is implemented at M1.
+| Directory | Description |
+|---|---|
+| common/ | Session medians, paired comparisons and bootstrap |
+| rq1/ | Workload shape, partition and parallel scaling |
+| rq2/ | Executor lifecycle and sequence amortization |
+| rq3/ | Compute-to-operator transfer and numerical error |
+| figures/ | Analysis and presentation figures |
+
+核心分析程式使用 Python standard library。
+圖表使用 NumPy 和 Matplotlib，版本記錄於
+`figures/requirements.txt`。
+
+完整的分析與圖表重現指令見
+[../docs/FINAL_RESULTS.md](../docs/FINAL_RESULTS.md)。
+
+簡報圖表見
+[figures/PRESENTATION_README.md](figures/PRESENTATION_README.md)。

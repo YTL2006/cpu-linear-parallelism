@@ -92,4 +92,15 @@ M ∈ {1, 8, 128}。兩種 datatype：
 | `diagnostic` | empty-job、setup 分解等描述性資料 | 只能描述，不能取代 formal |
 | `formal` | 正式 campaign | 唯一能支持 RQ1–RQ3 結論的資料 |
 
-目前（開發版 Starter）只能跑 E0 測試框架與 pilot 工具檢查；formal 入口會拒絕執行，直到核心實作完成並通過 genuine E0。
+正式實驗已完成，數據與分析結果見 [FINAL_RESULTS.md](FINAL_RESULTS.md)。
+
+## 7. E4 — Real-model tensors
+
+使用 Llama-3.2-1B-Instruct 的 Q、Up、Down projection
+weights 和 activations，比較 matched synthetic 與 real-model
+tensors 的 operator speedup 和 relative L2 error。
+
+實驗使用 Direct 1T、Pool 4T/8T、FP32 和 W8A8，
+固定 tensors 並進行三輪 timing measurements。
+
+詳細設定見 [E4 README](../experiments/real-model-e4/README.md)。
