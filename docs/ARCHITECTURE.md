@@ -1,5 +1,7 @@
 # Architecture — 程式怎麼串起來
 
+成員代號：A = 李彥霆、B = 余青澔、C = 曹錸森。詳細分工見 [CONTRIBUTING.md](../CONTRIBUTING.md)。
+
 本文件說明 `cpulp` 函式庫與 benchmark runner **目前的實際結構**：每個型別的角色、一次呼叫的資料流、
 以及三種 Executor 如何在相同 kernel 下進行比較。
 精確的簽章、前後條件與錯誤碼以 [contracts/API.md](contracts/API.md) 為準；數值規則以

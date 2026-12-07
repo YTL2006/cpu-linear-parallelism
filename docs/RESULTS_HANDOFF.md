@@ -4,9 +4,9 @@ Use `docs/FINAL_RESULTS.md` for data locations, methods and regeneration command
 
 | Owner | Primary question and next work | Recommended figures |
 |---|---|---|
-| B | RQ1: explain the prespecified shape × partition contrast, check speedup/efficiency and small-M exceptions; review the added RQ1 pipeline. | `rq1_01_primary_partition`, `rq1_02_speedup_grid` |
-| C | RQ2: interpret equal-P Spawn/Pool and E2a measured R; check counterpart-model deviations; review empty-job diagnostic. | `rq2_01_primary_e2`, `rq2_02_spawn_pool`, `rq2_02_direct_pool`, `rq2_04_runtime_empty` |
-| A | RQ3: interpret absolute parallel benefit, scope differences and additive residuals; distinguish cross-dtype ratios; numerical replay and E4, methodology and final synthesis. | `rq3_01_primary_benefit`, `rq3_02_primary_residual`, `rq3_03_cross_dtype`, `rq3_04_numerical`, `e4_01_error`, `e4_02_tradeoff` |
+| 余青澔 (B) | RQ1: explain the prespecified shape × partition contrast, check speedup/efficiency and small-M exceptions; review the added RQ1 pipeline. | `rq1_01_primary_partition`, `rq1_02_speedup_grid` |
+| 曹錸森 (C) | RQ2: interpret equal-P Spawn/Pool and E2a measured R; check counterpart-model deviations; review empty-job diagnostic. | `rq2_01_primary_e2`, `rq2_02_spawn_pool`, `rq2_02_direct_pool`, `rq2_04_runtime_empty` |
+| 李彥霆 (A) | RQ3: interpret absolute parallel benefit, scope differences and additive residuals; distinguish cross-dtype ratios; numerical replay and E4, methodology and final synthesis. | `rq3_01_primary_benefit`, `rq3_02_primary_residual`, `rq3_03_cross_dtype`, `rq3_04_numerical`, `e4_01_error`, `e4_02_tradeoff` |
 
 ## Starting findings (verify and explain)
 

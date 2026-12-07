@@ -1,4 +1,4 @@
-# B_SPEC — Member B：Matrix、Partition、FP32 Kernel、獨立 Oracles、RQ1
+# B_SPEC — 余青澔 (B)：Matrix、Partition、FP32 Kernel、獨立 Oracles、RQ1
 
 先讀 [README.md](README.md)（共用導讀）。本文件只講 B 的工作；精確規則以契約為準，引用處都標了章節。
 本文件中「目前」指 2026-11-14 的 Starter：你要實作的函式全部是 stub，相關 tests 都是 NOT_RUN。
