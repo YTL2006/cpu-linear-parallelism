@@ -1,5 +1,7 @@
 # Roadmap — 里程碑與相依關係（規劃編號 `09`）
 
+本文件保留專題開發階段的里程碑與時程規劃。最終實驗結果見 [FINAL_RESULTS.md](../FINAL_RESULTS.md)。
+
 ## 目前狀態
 
 | Milestone | 狀態 |

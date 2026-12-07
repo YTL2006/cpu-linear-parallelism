@@ -1,4 +1,4 @@
-# A_SPEC — Member A：W8A8、Operator、FP64 Oracle、Spawn/Join、RQ3
+# A_SPEC — 李彥霆 (A)：W8A8、Operator、FP64 Oracle、Spawn/Join、RQ3
 
 先讀 [README.md](README.md)（共用導讀）。本文件只講 A 的工作；精確規則以契約為準，引用處都標了章節。
 本文件中「目前」指 2026-11-14 的 Starter（`main` 上的開發版 skeleton）：你要實作的函式全部是 stub，相關 tests 都是 NOT_RUN。

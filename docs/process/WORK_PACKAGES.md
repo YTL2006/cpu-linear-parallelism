@@ -1,5 +1,7 @@
 # Work Packages — 工作包與驗收條件（規劃編號 `06`）
 
+本文件保留開發階段的工作包規劃與驗收條件。最終實驗結果見 [FINAL_RESULTS.md](../FINAL_RESULTS.md)。
+
 ## 先看這裡
 
 | 我是 | 依序要做的工作包 | 第一個檔案 | 先跑的 tests |

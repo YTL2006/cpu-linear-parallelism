@@ -1,13 +1,15 @@
 # Team Guide — 三人共用的專題導讀
 
+本文件為 2026-11-14 開發階段的團隊導讀與分工紀錄。最終實作與實驗結果見 [FINAL_RESULTS.md](../FINAL_RESULTS.md)。
+
 這份文件給 A、B、C 三位成員在開工前一起讀：我們在算什麼、程式怎麼串起來、實驗量什麼、目前完成到哪裡。
 讀完之後，各自打開自己的作業說明：
 
 | 成員 | 作業說明 | 研究問題 | 第一個要打開的檔案 |
 |---|---|---|---|
-| A | [A_SPEC.md](A_SPEC.md) | RQ3（compute → operator 的收益轉移） | `tests/reference/fp64_gemm.hpp`、`src/quant/quantization.cpp` |
-| B | [B_SPEC.md](B_SPEC.md) | RQ1（shape 相依的分工效益） | `include/cpulp/matrix.hpp` → `src/core/matrix.cpp` |
-| C | [C_SPEC.md](C_SPEC.md) | RQ2（worker lifecycle 與 setup 攤提） | `include/cpulp/affinity.hpp` → `src/runtime/affinity_linux.cpp` |
+| 李彥霆 (A) | [A_SPEC.md](A_SPEC.md) | RQ3（compute → operator 的收益轉移） | `tests/reference/fp64_gemm.hpp`、`src/quant/quantization.cpp` |
+| 余青澔 (B) | [B_SPEC.md](B_SPEC.md) | RQ1（shape 相依的分工效益） | `include/cpulp/matrix.hpp` → `src/core/matrix.cpp` |
+| 曹錸森 (C) | [C_SPEC.md](C_SPEC.md) | RQ2（worker lifecycle 與 setup 攤提） | `include/cpulp/affinity.hpp` → `src/runtime/affinity_linux.cpp` |
 
 > 這些說明是**導讀**。精確規則只在四份契約：[API](../contracts/API.md)、[NUMERICAL](../contracts/NUMERICAL.md)、
 > [BENCHMARK](../contracts/BENCHMARK.md)、[E0_TESTS](../contracts/E0_TESTS.md)，以及 [M1_CONTRACT_ERRATA](../decisions/M1_CONTRACT_ERRATA.md)
@@ -135,10 +137,10 @@ setup（計時外）
 | 實驗 | 回答 | 配置 | 主要負責 |
 |---|---|---|---|
 | **E0** 正確性與整合 gate | 所有效能資料的前提 | **119 個 E0 test IDs**（另有 15 個 `SUPPORT-*` 基礎設施測試，共 134 個 CTest tests）。這些是**正確性測試，不是實驗配置** | 三人 |
-| **E1**（RQ1） | 固定 Pool，M 分工與 N 分工哪個 scaling 好？與 shape 有何關係？ | 108 | B |
-| **E2**（RQ2） | 相同 P 與 placement，Pool 是否優於 Spawn？ | 新增 30 個 Spawn 配置 | C |
-| **E2a**（RQ2） | 把 setup／teardown 算進來，只呼叫 R 次是否仍划算？ | 18 cells（獨立於 164）：q-like、M = 1、N 分工；Direct1、Spawn4、Pool4；R ∈ {1, 16, 256}；2 dtypes | C |
-| **E3**（RQ3） | 清零、量化、反量化等固定成本如何稀釋 compute 的加速？ | 新增 26 個 compute-scope 配置 | A |
+| **E1**（RQ1） | 固定 Pool，M 分工與 N 分工哪個 scaling 好？與 shape 有何關係？ | 108 | 余青澔 (B) |
+| **E2**（RQ2） | 相同 P 與 placement，Pool 是否優於 Spawn？ | 新增 30 個 Spawn 配置 | 曹錸森 (C) |
+| **E2a**（RQ2） | 把 setup／teardown 算進來，只呼叫 R 次是否仍划算？ | 18 cells（獨立於 164）：q-like、M = 1、N 分工；Direct1、Spawn4、Pool4；R ∈ {1, 16, 256}；2 dtypes | 曹錸森 (C) |
+| **E3**（RQ3） | 清零、量化、反量化等固定成本如何稀釋 compute 的加速？ | 新增 26 個 compute-scope 配置 | 李彥霆 (A) |
 
 **164 個主配置** = 108 + 30 + 26（138 個 operator scope、26 個 compute scope）；另外 **18 個 E2a cells**。
 每個 replicate 另有 1 個 diagnostic process 量 `runtime_empty_v1`（7 個配置），不計入 164。核對命令：
@@ -215,9 +217,9 @@ ctest --preset dev-debug
 
 | 成員 | 工作包（主要實作者） | Reviewer |
 |---|---|---|
-| A | WP-A1 Quantization、WP-A2 INT8 kernel、WP-A3 Operator、WP-A4 FP64 reference、WP-A5 RQ3 分析、`validate_job`、**Spawn/Join Executor（WP-C2b；primary implementer A）**；之後協調 runner Phase 2（W1–W7）與整合 | A1／A2／A4／A5：B；A3：C；`validate_job`：B、C；**WP-C2b：C** |
-| B | WP-B1 Matrix and views、WP-B2 Partition、WP-B3 FP32 kernel、WP-B4 獨立 oracles、WP-B5 分析核心與 RQ1 | 主要為 A；B5：C |
-| C | WP-C1 Affinity、WP-C2a Executor 基底＋Direct＋worker 啟動 helper＋fault hooks、WP-C3 Persistent Pool、WP-C4 壓力與跨 executor 整合測試、WP-C5 E2a 與 RQ2 | 主要為 A；Pool 另加 B；RQ2 分析：B |
+| 李彥霆 (A) | WP-A1 Quantization、WP-A2 INT8 kernel、WP-A3 Operator、WP-A4 FP64 reference、WP-A5 RQ3 分析、`validate_job`、**Spawn/Join Executor（WP-C2b；primary implementer A）**；之後協調 runner Phase 2（W1–W7）與整合 | A1／A2／A4／A5：B；A3：C；`validate_job`：B、C；**WP-C2b：C** |
+| 余青澔 (B) | WP-B1 Matrix and views、WP-B2 Partition、WP-B3 FP32 kernel、WP-B4 獨立 oracles、WP-B5 分析核心與 RQ1 | 主要為 A；B5：C |
+| 曹錸森 (C) | WP-C1 Affinity、WP-C2a Executor 基底＋Direct＋worker 啟動 helper＋fault hooks、WP-C3 Persistent Pool、WP-C4 壓力與跨 executor 整合測試、WP-C5 E2a 與 RQ2 | 主要為 A；Pool 另加 B；RQ2 分析：B |
 
 - **WP 代號不是永久的人員指派**。Spawn/Join 保留歷史代號 WP-C2b（避免全域改名），2026-11-14 起由 A 實作、C 審查。
 - A 的份量刻意比較重；這不是量化後的平衡。C 的 Pool 與失敗清理仍是全專題最難、最獨立的同步工程。

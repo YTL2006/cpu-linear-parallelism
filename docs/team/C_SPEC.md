@@ -1,4 +1,4 @@
-# C_SPEC — Member C：Affinity、Executor 基底、Persistent Pool、Runtime 測試、E2a、RQ2
+# C_SPEC — 曹錸森 (C)：Affinity、Executor 基底、Persistent Pool、Runtime 測試、E2a、RQ2
 
 先讀 [README.md](README.md)（共用導讀）。本文件只講 C 的工作；精確規則以契約為準，引用處都標了章節。
 本文件中「目前」指 2026-11-14 的 Starter：你要實作的函式全部是 stub，相關 tests 都是 NOT_RUN。

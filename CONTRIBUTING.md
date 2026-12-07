@@ -1,6 +1,6 @@
 # Contributing — 團隊協作方式
 
-這份文件是我們三人（A、B、C）共同遵守的協作慣例。目標很簡單：每個人能獨立推進自己的模組，
+這份文件是我們三人（李彥霆 A、余青澔 B、曹錸森 C）共同遵守的協作慣例。目標很簡單：每個人能獨立推進自己的模組，
 合併時不互相覆蓋，而且每次合併都附有可以重跑的測試結果。
 
 ## 1. 分工原則
@@ -14,9 +14,9 @@
 
 | 成員 | 研究問題 | 工作包（主要實作者） | 主要檔案 | 主要 Reviewer |
 |---|---|---|---|---|
-| A | RQ3 | W8A8 Quantization（WP-A1）、INT8 Region Kernel（WP-A2）、Operator 整合（WP-A3）、FP64 Reference（WP-A4）、RQ3 分析（WP-A5）、Spawn/Join Executor（WP-C2b）、共用基礎設施（WP-0） | `src/quant/`、`src/kernels/i8_region.cpp`、`src/operator/`、`tests/reference/fp64_gemm.*`、`analysis/rq3/`、`src/runtime/spawn.cpp`、`tests/integration/spawn_test.cpp` | B（A3、WP-C2b 為 C） |
-| B | RQ1 | Matrix and Views（WP-B1）、Partition Planner（WP-B2）、FP32 Region Kernel（WP-B3）、獨立 Oracles（WP-B4）、分析核心＋RQ1（WP-B5） | `src/core/matrix.cpp`、`partition.cpp`、`src/kernels/fp32_region.cpp`、`tests/reference/{int64_gemm,quant_reference,fp32_tolerance}.*`、`analysis/{common,rq1}/` | A（B5 為 C） |
-| C | RQ2 | Affinity＋CallerPlacement（WP-C1）、Executor 基底＋Direct＋worker 啟動 helper＋fault hooks（WP-C2a）、Persistent Pool（WP-C3）、Runtime 壓力測試與跨 Executor 整合測試（WP-C4）、E2a Sequence＋RQ2（WP-C5）；審查 A 的 Spawn（WP-C2b） | `src/runtime/`（`spawn.cpp` 除外）、`src/bench/sequence.*`、`tests/integration/executor_*`、`tests/stress/`、`analysis/rq2/` | A（Pool 另加 B；RQ2 分析為 B） |
+| 李彥霆 (A) | RQ3 | W8A8 Quantization（WP-A1）、INT8 Region Kernel（WP-A2）、Operator 整合（WP-A3）、FP64 Reference（WP-A4）、RQ3 分析（WP-A5）、Spawn/Join Executor（WP-C2b）、共用基礎設施（WP-0） | `src/quant/`、`src/kernels/i8_region.cpp`、`src/operator/`、`tests/reference/fp64_gemm.*`、`analysis/rq3/`、`src/runtime/spawn.cpp`、`tests/integration/spawn_test.cpp` | B（A3、WP-C2b 為 C） |
+| 余青澔 (B) | RQ1 | Matrix and Views（WP-B1）、Partition Planner（WP-B2）、FP32 Region Kernel（WP-B3）、獨立 Oracles（WP-B4）、分析核心＋RQ1（WP-B5） | `src/core/matrix.cpp`、`partition.cpp`、`src/kernels/fp32_region.cpp`、`tests/reference/{int64_gemm,quant_reference,fp32_tolerance}.*`、`analysis/{common,rq1}/` | A（B5 為 C） |
+| 曹錸森 (C) | RQ2 | Affinity＋CallerPlacement（WP-C1）、Executor 基底＋Direct＋worker 啟動 helper＋fault hooks（WP-C2a）、Persistent Pool（WP-C3）、Runtime 壓力測試與跨 Executor 整合測試（WP-C4）、E2a Sequence＋RQ2（WP-C5）；審查 A 的 Spawn（WP-C2b） | `src/runtime/`（`spawn.cpp` 除外）、`src/bench/sequence.*`、`tests/integration/executor_*`、`tests/stress/`、`analysis/rq2/` | A（Pool 另加 B；RQ2 分析為 B） |
 
 每個 WP 的對應測試檔也屬於同一位主要實作者（例如 `tests/unit/matrix_*` 屬 WP-B1）。
 

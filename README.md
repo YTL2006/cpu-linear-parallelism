@@ -112,8 +112,8 @@ docs/            Architecture and experiment documentation
 
 | Member | Responsibility |
 |---|---|
-| 李彥霆 | Quantization, INT8 kernel, operator, Spawn/Join, RQ3, system integration |
-| 余青澔 | Matrix, partition, FP32 kernel, reference implementations, RQ1 |
-| 曹錸森 | CPU affinity, executor, thread pool, sequence benchmark, RQ2 |
+| 李彥霆 (A) | Quantization, INT8 kernel, operator, Spawn/Join, RQ3, system integration |
+| 余青澔 (B) | Matrix, partition, FP32 kernel, reference implementations, RQ1 |
+| 曹錸森 (C) | CPU affinity, executor, thread pool, sequence benchmark, RQ2 |
 
 詳細分工見 [CONTRIBUTING.md](CONTRIBUTING.md)。
